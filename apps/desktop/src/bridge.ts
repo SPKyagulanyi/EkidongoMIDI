@@ -76,7 +76,8 @@ export function pushThru(cfg: Readonly<EngineConfig>): Promise<void> {
   return invoke('set_thru', {
     thru: {
       splitPoint: cfg.splitPoint,
-      splitEnabled: cfg.splitEnabled,
+      // Full Keyboard has no split: every key passes through as melody.
+      splitEnabled: cfg.splitEnabled && cfg.chordMode !== 'fullKeyboard',
       rightChannel: cfg.rightChannel,
       layerChannel: cfg.layerChannel,
       layerOn: cfg.layerOn,

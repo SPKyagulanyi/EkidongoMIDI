@@ -17,6 +17,12 @@ import type { MidiEvent } from '@ekidongo/engine';
  * soft clipper at the very end guarantees the output never passes full scale.
  */
 const OUTPUT_GAIN = 1.6; // +4 dB
+/** Master EQ bands, before the gain stage: a low shelf, a broad mid bell and a high shelf. */
+export const EQ_BANDS = ['low', 'mid', 'high'] as const;
+export type EqBand = (typeof EQ_BANDS)[number];
+export type EqSettings = Record<EqBand, number>;
+export const FLAT_EQ: EqSettings = { low: 0, mid: 0, high: 0 };
+export const EQ_LIMIT_DB = 12;
 /** Note-ons this late are not played (see send). */
 const STALE_MS = 300;
 /** The soft clipper's input range: it handles peaks up to this many times full scale. */
@@ -38,13 +44,21 @@ export class BuiltinSound {
   private readonly synth: WorkletSynthesizer;
   /** The final output (after the soft clipper), as the speakers get it. */
   private readonly tap: AudioNode;
+  private readonly eq: Record<EqBand, BiquadFilterNode>;
   /** Name of the loaded sound bank, for the settings screen. */
   bankName = '';
 
-  private constructor(ctx: BaseAudioContext, synth: WorkletSynthesizer, tap: AudioNode) {
+  private constructor(ctx: BaseAudioContext, synth: WorkletSynthesizer, tap: AudioNode, eq: Record<EqBand, BiquadFilterNode>) {
     this.ctx = ctx;
     this.synth = synth;
     this.tap = tap;
+    this.eq = eq;
+  }
+
+  /** Set one EQ band, in dB (limited to ±12). Before the compressor and clipper, so boosts never clip. */
+  setEq(band: EqBand, db: number): void {
+    const v = Math.max(-EQ_LIMIT_DB, Math.min(EQ_LIMIT_DB, db));
+    this.eq[band].gain.setTargetAtTime(v, this.ctx.currentTime, 0.02);
   }
 
   /** Start the audio engine and load a SoundFont (.sf2, .sf3 or .dls bytes). Tests pass an offline context. */
@@ -58,9 +72,15 @@ export class BuiltinSound {
     // The shaper reads -1..1, so scale down into it; its curve scales back up (straight line below 0.8).
     const into = new GainNode(ctx, { gain: 1 / CLIP_RANGE });
     const clipper = new WaveShaperNode(ctx, { curve: softClipCurve(), oversample: '4x' });
-    synth.connect(gain);
+    const eq = {
+      low: new BiquadFilterNode(ctx, { type: 'lowshelf', frequency: 120, gain: 0 }),
+      mid: new BiquadFilterNode(ctx, { type: 'peaking', frequency: 1000, Q: 0.7, gain: 0 }),
+      high: new BiquadFilterNode(ctx, { type: 'highshelf', frequency: 6000, gain: 0 }),
+    };
+    synth.connect(eq.low);
+    eq.low.connect(eq.mid).connect(eq.high).connect(gain);
     gain.connect(compressor).connect(into).connect(clipper).connect(ctx.destination);
-    const s = new BuiltinSound(ctx, synth, clipper);
+    const s = new BuiltinSound(ctx, synth, clipper, eq);
     s.bankName = bankName;
     return s;
   }

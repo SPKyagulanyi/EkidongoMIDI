@@ -24,6 +24,19 @@ describe('registrations', () => {
     expect(fresh.settings.syncStart).toBe(false);
   });
 
+  it('recalls ACMP, and leaves it alone for registrations saved before ACMP existed', () => {
+    const e = new ArrangerEngine(style, { accompaniment: true });
+    const reg = capture('Full band', e.status(0), 54);
+    const fresh = new ArrangerEngine(style, { accompaniment: false });
+    for (const c of recallPlan(reg, fresh.status(0), false).commands) fresh.command(c, 0);
+    expect(fresh.settings.accompaniment).toBe(true);
+    const old = { ...reg };
+    delete old.accompaniment;
+    const other = new ArrangerEngine(style, { accompaniment: false });
+    for (const c of recallPlan(old, other.status(0), false).commands) other.command(c, 0);
+    expect(other.settings.accompaniment).toBe(false);
+  });
+
   it('captures and recalls a full setup', () => {
     const e = new ArrangerEngine(style);
     e.command({ type: 'tempo', bpm: 132 }, 0);

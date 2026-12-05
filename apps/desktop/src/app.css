@@ -59,8 +59,9 @@ h1 { margin: 0; font-size: 28px; }
 /* Section buttons */
 .sections { display: flex; flex-direction: column; gap: 12px; }
 .grid6 { display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); gap: 12px; }
+.grid7 { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); gap: 12px; }
 .grid4 { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 12px; }
-.grid6 button { height: 60px; font-size: 16px; font-weight: 600; padding: 0 6px; }
+.grid6 button, .grid7 button { height: 60px; font-size: 16px; font-weight: 600; padding: 0 6px; }
 .grid4 button { height: 88px; font-size: 20px; font-weight: 700; padding: 0 6px; }
 .mains button { height: 96px; font-size: 24px; }
 button.active { background: var(--accent); border-color: var(--accent); color: #111; }
@@ -72,6 +73,7 @@ button.start.running { background: var(--surface2); color: var(--text); }
 .keys { margin-top: auto; }
 @media (max-width: 900px) {
   .grid6 { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+  .grid7 { grid-template-columns: repeat(4, minmax(0, 1fr)); }
   .grid4 { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 }
 
@@ -193,8 +195,8 @@ button kbd { margin-left: 8px; background: var(--bg); }
 .ms.solo[aria-pressed='true'] { background: var(--accent); border-color: var(--accent); color: #111; }
 .ms.layer-on[aria-pressed='true'] { color: var(--accent); }
 
-.master { width: 200px; flex: none; display: flex; flex-direction: column; gap: 12px; padding: 12px 14px; background: var(--surface2); border: 1px solid var(--line); border-radius: 12px; }
-.master-fader { flex: 1; min-height: 120px; display: flex; justify-content: center; }
+.master { width: 200px; flex: none; overflow-y: auto; display: flex; flex-direction: column; gap: 12px; padding: 12px 14px; background: var(--surface2); border: 1px solid var(--line); border-radius: 12px; }
+.master-fader { flex: 1; min-height: 90px; display: flex; justify-content: center; }
 .master-field { display: flex; flex-direction: column; gap: 6px; font-size: 13px; color: var(--muted); }
 .master-field select { color: var(--text); }
 .master-note { margin: 0; line-height: 1.4; }
@@ -292,7 +294,7 @@ button.mini kbd { margin-left: 6px; }
 .page:has(#qwertyBody:not([hidden]), #chordPad:not([hidden])) { gap: 10px; padding-top: 14px; padding-bottom: 12px; }
 .page:has(#qwertyBody:not([hidden]), #chordPad:not([hidden])) .sections { gap: 8px; }
 .page:has(#qwertyBody:not([hidden]), #chordPad:not([hidden])) .mains button { height: 64px; }
-.page:has(#qwertyBody:not([hidden]), #chordPad:not([hidden])) .grid6 button { height: 48px; }
+.page:has(#qwertyBody:not([hidden]), #chordPad:not([hidden])) .grid6 button, .grid7 button { height: 48px; }
 .page:has(#qwertyBody:not([hidden]), #chordPad:not([hidden])) .transport button { height: 56px; }
 .page:has(#qwertyBody:not([hidden]), #chordPad:not([hidden])) .card { padding: 10px 16px; gap: 4px; }
 .page:has(#qwertyBody:not([hidden]), #chordPad:not([hidden])) .big { font-size: 48px; }
@@ -323,3 +325,12 @@ button.mini kbd { margin-left: 6px; }
 .controls-list .cname { font-weight: 600; }
 .controls-list .cwhat { font-size: 13px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .vol-field { display: inline-flex; align-items: baseline; gap: 6px; min-height: 48px; padding: 0 12px; border: 2px solid var(--line); border-radius: 12px; background: var(--surface); font-variant-numeric: tabular-nums; }
+.master-eq { display: flex; flex-direction: column; gap: 8px; border-top: 1px solid var(--line); padding-top: 12px; }
+.master-eq h3 { margin: 0; }
+.eq-knobs { display: flex; gap: 10px; justify-content: space-between; }
+.voice-search { width: 100%; max-width: 520px; font: inherit; color: var(--text); background: var(--surface); border: 1px solid var(--line); border-radius: 10px; padding: 10px 12px; }
+.pick-list .voice-item { display: flex; gap: 6px; }
+.pick-list .voice-item > button:first-child { flex: 1; }
+.pick-list button.star { width: auto; min-width: 44px; text-align: center; font-size: 18px; }
+.pick-list button.star[aria-pressed='true'] { color: var(--accent); }
+#acmp[aria-pressed='true'] { background: var(--accent); color: #111; border-color: var(--accent); }

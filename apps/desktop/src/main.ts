@@ -8,7 +8,7 @@ import {
   builtinSoundfontStatus, cancelSoundfontDownload, defaultAudioOutput, openSoundSettings, connectPorts, deleteUserStyle, listStyleFiles, disconnectPorts, downloadBuiltinSoundfont, listPorts, listUserStyles, panicNow, pushThru,
   readMidiFile, readSetupFile, readSoundfont, runEngine, rustNow, saveUserStyle, send, setConsumed, connectController, setSound, syncClock, writeSetupFile,
 } from './bridge.ts';
-import { BuiltinSound } from './sound.ts';
+import { BuiltinSound, EQ_BANDS, FLAT_EQ, type EqSettings } from './sound.ts';
 import { createComputerKeys } from './computer-keys.ts';
 import { createMixer } from './mixer.ts';
 import { createRecorder } from './recorder.ts';
@@ -49,7 +49,7 @@ const NO_KEYBOARD = '\u0000none';
 const BUILTIN = '\u0000builtin';
 const BUILTIN_LABEL = 'Built-in sound';
 const CATEGORY_ORDER = ['My styles', 'Yamaha (yours)', 'African', 'East African', 'Church', 'Caribbean', 'Latin', 'Pop & RnB', 'Ballroom & March'];
-const MODE_NAMES: Record<ChordMode, string> = { fingered: 'Fingered', onBass: 'Fingered On Bass', multi: 'Multi Finger', single: 'Single Finger' };
+const MODE_NAMES: Record<ChordMode, string> = { fingered: 'Fingered', onBass: 'Fingered On Bass', multi: 'Multi Finger', single: 'Single Finger', fullKeyboard: 'Full Keyboard' };
 
 const { styles, errors } = loadStyles();
 /** Styles that ship with the app (never removable); the rest are the player's own. */
@@ -171,8 +171,22 @@ async function startSound(): Promise<void> {
   }
   const bytes = await readSoundfont(custom);
   sound = await BuiltinSound.create(bytes, custom ? fileName(custom) : 'MuseScore General');
+  for (const band of EQ_BANDS) sound.setEq(band, eqValues[band]);
   setSound(sound);
 }
+
+/** The built-in sound's master EQ, kept on this computer. */
+const SAVED_EQ = 'ekidongo.eq';
+function savedEq(): EqSettings {
+  try {
+    const v = JSON.parse(localStorage.getItem(SAVED_EQ) ?? '{}') as Partial<EqSettings>;
+    return Object.fromEntries(EQ_BANDS.map((b) => [b, typeof v[b] === 'number' && Number.isFinite(v[b]) ? v[b] : 0])) as EqSettings;
+  } catch {
+    return { ...FLAT_EQ };
+  }
+}
+
+let eqValues = savedEq();
 
 async function stopSound(): Promise<void> {
   if (!sound) return;
@@ -292,7 +306,10 @@ void listen<{ t: number; data: number[] }>('control-in', (e) => void onControl(e
 
 // ---------- Settings: playing options ----------
 
-interface SavedSettings { chordMode?: ChordMode; splitPoint?: number; fadeMs?: number; syncStop?: boolean; master?: MasterSettings }
+interface SavedSettings {
+  chordMode?: ChordMode; splitPoint?: number; fadeMs?: number; syncStop?: boolean; master?: MasterSettings;
+  chordMemory?: boolean; manualBass?: boolean; tempoLock?: boolean;
+}
 const savedSettings = (): SavedSettings => {
   try {
     return JSON.parse(localStorage.getItem(SAVED_SETTINGS) ?? '{}');
@@ -303,7 +320,10 @@ const savedSettings = (): SavedSettings => {
 function storeSettings() {
   if (!engine) return;
   const c = engine.settings;
-  const saved: SavedSettings = { chordMode: c.chordMode, splitPoint: c.splitPoint, fadeMs: c.fadeMs, syncStop: c.syncStop, master: engine.status(rustNow()).master };
+  const saved: SavedSettings = {
+    chordMode: c.chordMode, splitPoint: c.splitPoint, fadeMs: c.fadeMs, syncStop: c.syncStop, master: engine.status(rustNow()).master,
+    chordMemory: c.chordMemory, manualBass: c.manualBass, tempoLock,
+  };
   localStorage.setItem(SAVED_SETTINGS, JSON.stringify(saved));
 }
 
@@ -317,6 +337,8 @@ function syncSettingsForm() {
   splitSel.value = String(c.splitPoint);
   $<HTMLSelectElement>('fadeMs').value = String(c.fadeMs);
   $<HTMLInputElement>('syncStopSetting').checked = c.syncStop;
+  $<HTMLInputElement>('chordMemorySetting').checked = c.chordMemory;
+  $<HTMLInputElement>('manualBassSetting').checked = c.manualBass;
 }
 
 function applyConfig(config: Parameters<ArrangerEngine['command']>[0] & { type: 'config' }) {
@@ -329,6 +351,16 @@ $('chordMode').addEventListener('change', (e) => applyConfig({ type: 'config', c
 splitSel.addEventListener('change', () => applyConfig({ type: 'config', config: { splitPoint: Number(splitSel.value) } }));
 $('fadeMs').addEventListener('change', (e) => applyConfig({ type: 'config', config: { fadeMs: Number((e.target as HTMLSelectElement).value) } }));
 $('syncStopSetting').addEventListener('change', (e) => applyConfig({ type: 'config', config: { syncStop: (e.target as HTMLInputElement).checked } }));
+$('chordMemorySetting').addEventListener('change', (e) => applyConfig({ type: 'config', config: { chordMemory: (e.target as HTMLInputElement).checked } }));
+$('manualBassSetting').addEventListener('change', (e) => applyConfig({ type: 'config', config: { manualBass: (e.target as HTMLInputElement).checked } }));
+
+// ---------- Tempo lock: changing style or registration keeps the tempo ----------
+
+let tempoLock = savedSettings().tempoLock === true;
+$('tempoLock').addEventListener('click', () => {
+  tempoLock = !tempoLock;
+  storeSettings();
+});
 
 // ---------- Settings: export / import setups, about ----------
 
@@ -579,10 +611,14 @@ async function startEngine() {
       thruInEngine: sound !== null,
       // Off at start: the player may just want to play the piano; they press Sync Start when they want the band.
       syncStart: false,
+      // ACMP off at start, as on a Yamaha keyboard: drums and bass only until the player presses ACMP.
+      accompaniment: false,
       ...(s.chordMode && { chordMode: s.chordMode }),
       ...(s.splitPoint && { splitPoint: s.splitPoint }),
       ...(s.fadeMs && { fadeMs: s.fadeMs }),
       ...(s.syncStop !== undefined && { syncStop: s.syncStop }),
+      ...(s.chordMemory !== undefined && { chordMemory: s.chordMemory }),
+      ...(s.manualBass !== undefined && { manualBass: s.manualBass }),
     }, rustNow());
     // Master volume and effect types live in the keyboard, so send the saved ones on every start.
     if (s.master) command({ type: 'master', volume: s.master.volume, reverbType: s.master.reverbType, chorusType: s.master.chorusType });
@@ -670,7 +706,9 @@ function selectStyle(i: number) {
   const style = usable(i);
   if (!engine || !style) return;
   styleIndex = i;
+  const tempo = status()?.tempo;
   engine.loadStyle(style, rustNow());
+  if (tempoLock && tempo) command({ type: 'tempo', bpm: tempo });
   applyStyleVolume(style.id);
   localStorage.setItem(SAVED_STYLE, style.id);
   showStyle(style);
@@ -848,6 +886,7 @@ function startStop() {
   command({ type: 'toggleStart' });
 }
 $('startStop').addEventListener('click', startStop);
+$('acmp').addEventListener('click', () => command({ type: 'config', config: { accompaniment: !engine?.settings.accompaniment } }));
 $('sync').addEventListener('click', () => command({ type: 'config', config: { syncStart: !engine?.settings.syncStart } }));
 $('syncStop').addEventListener('click', () => applyConfig({ type: 'config', config: { syncStop: !engine?.settings.syncStop } }));
 $('fadeBtn').addEventListener('click', () => command({ type: status()?.running ? 'fadeOut' : 'fadeIn' }));
@@ -867,7 +906,11 @@ const computerKeys = createComputerKeys({
   note: (n, v) => {
     if (!engine) return;
     const t = rustNow();
-    if (n < engine.settings.splitPoint) send(engine.input([v ? 0x90 : 0x80, n, v], t));
+    const msg = [v ? 0x90 : 0x80, n, v];
+    if (engine.settings.chordMode === 'fullKeyboard') {
+      // Every key is melody and chord: the engine reads the chord (and plays the note with the built-in sound).
+      send([...engine.input(msg, t), ...(engine.settings.thruInEngine ? [] : engine.rightHand(n, v, t))]);
+    } else if (n < engine.settings.splitPoint) send(engine.input(msg, t));
     else send(engine.rightHand(n, v, t));
   },
   splitPoint: () => engine?.settings.splitPoint ?? 54,
@@ -1012,30 +1055,63 @@ let voiceGroup = 0;
 function openVoices(slot: VoiceSlot) {
   voiceSlot = slot;
   voiceGroup = Math.floor((engine?.settings.voices[slot].program ?? 0) / 8);
+  voiceSearch.value = '';
   $('voicesTitle').textContent = slot === 'right' ? 'Right-hand voice' : slot === 'layer' ? 'Layer voice' : 'Left-hand voice';
   renderVoices();
   showPage('voices');
 }
+/** Voices the player starred, shown first in their own tab. */
+const SAVED_FAV_VOICES = 'ekidongo.favoriteVoices';
+const FAVORITES = -1;
+function favoriteVoices(): number[] {
+  try {
+    const v: unknown = JSON.parse(localStorage.getItem(SAVED_FAV_VOICES) ?? '[]');
+    return Array.isArray(v) ? v.filter((p): p is number => Number.isInteger(p) && p >= 0 && p <= 127) : [];
+  } catch {
+    return [];
+  }
+}
+function toggleFavorite(p: number) {
+  const fav = favoriteVoices();
+  const next = fav.includes(p) ? fav.filter((x) => x !== p) : [...fav, p].sort((a, b) => a - b);
+  localStorage.setItem(SAVED_FAV_VOICES, JSON.stringify(next));
+}
+const voiceSearch = $<HTMLInputElement>('voiceSearch');
+voiceSearch.addEventListener('input', () => renderVoices());
+voiceSearch.addEventListener('keydown', (e) => e.stopPropagation()); // typing never triggers shortcuts
+
 function renderVoices() {
   const current = engine?.settings.voices[voiceSlot].program ?? 0;
-  $('voiceGroups').replaceChildren(...GM_GROUPS.map((g, i) => {
-    const b = el('button', { textContent: g });
+  const fav = favoriteVoices();
+  const query = voiceSearch.value.trim().toLowerCase();
+  const tab = (label: string, i: number) => {
+    const b = el('button', { textContent: label });
     b.setAttribute('role', 'tab');
-    b.setAttribute('aria-selected', String(i === voiceGroup));
-    b.addEventListener('click', () => { voiceGroup = i; renderVoices(); });
+    b.setAttribute('aria-selected', String(!query && i === voiceGroup));
+    b.addEventListener('click', () => { voiceGroup = i; voiceSearch.value = ''; renderVoices(); });
     return b;
-  }));
-  const items: HTMLElement[] = [];
-  for (let p = voiceGroup * 8; p < voiceGroup * 8 + 8; p++) {
+  };
+  $('voiceGroups').replaceChildren(tab(`★ Favourites (${fav.length})`, FAVORITES), ...GM_GROUPS.map((g, i) => tab(g, i)));
+  // A search looks through every voice; otherwise the chosen tab.
+  const programs = query
+    ? Array.from({ length: 128 }, (_, p) => p).filter((p) => gmName(p).toLowerCase().includes(query) || GM_GROUPS[Math.floor(p / 8)]!.toLowerCase().includes(query))
+    : voiceGroup === FAVORITES ? fav : Array.from({ length: 8 }, (_, k) => voiceGroup * 8 + k);
+  const items = programs.map((p) => {
     const b = el('button', { className: p === current ? 'current' : '', textContent: gmName(p) });
     b.addEventListener('click', () => {
       command({ type: 'voice', slot: voiceSlot, program: p });
       if (voiceSlot === 'layer' && !engine?.settings.layerOn) applyConfig({ type: 'config', config: { layerOn: true } });
       renderVoices();
     });
-    items.push(el('li', {}, b));
-  }
-  $('voiceList').replaceChildren(...items);
+    const starred = fav.includes(p);
+    const star = el('button', { className: 'star', textContent: starred ? '★' : '☆' });
+    star.setAttribute('aria-label', `${starred ? 'Remove' : 'Add'} ${gmName(p)} ${starred ? 'from' : 'to'} favourites`);
+    star.setAttribute('aria-pressed', String(starred));
+    star.addEventListener('click', () => { toggleFavorite(p); renderVoices(); });
+    return el('li', { className: 'voice-item' }, b, star);
+  });
+  const empty = query ? `No voice matches "${voiceSearch.value.trim()}".` : 'No favourites yet: tap ☆ next to a voice to add it here.';
+  $('voiceList').replaceChildren(...(items.length ? items : [el('li', { className: 'muted small', textContent: empty })]));
 }
 $('rightVoice').addEventListener('click', () => openVoices('right'));
 $('layerChange').addEventListener('click', () => openVoices('layer'));
@@ -1049,6 +1125,14 @@ const mixer = createMixer({
   rustNow,
   back: goBack,
   saveMaster: () => storeSettings(),
+  eq: () => sound && {
+    values: eqValues,
+    set: (band, db) => {
+      sound?.setEq(band, db);
+      eqValues = { ...eqValues, [band]: db };
+      localStorage.setItem(SAVED_EQ, JSON.stringify(eqValues));
+    },
+  },
 });
 
 // ---------- Registrations (bank of 8, Save, Freeze) ----------
@@ -1064,7 +1148,7 @@ function recall(reg: Registration) {
     if (i >= 0) selectStyle(i);
     else console.warn(`[registration] style ${plan.styleId} is no longer installed`);
   }
-  for (const c of plan.commands) command(c);
+  for (const c of plan.commands) if (!(tempoLock && c.type === 'tempo')) command(c);
   void pushThru(engine.settings);
   storeSettings();
 }
@@ -1238,6 +1322,7 @@ function runAction(a: ControlAction) {
   switch (a) {
     case 'startStop': return startStop();
     case 'syncStart': return command({ type: 'config', config: { syncStart: !engine.settings.syncStart } });
+    case 'acmp': return command({ type: 'config', config: { accompaniment: !engine.settings.accompaniment } });
     case 'nextMain': return stepMain(1);
     case 'prevMain': return stepMain(-1);
     case 'fill': return command({ type: 'fill' });
@@ -1347,6 +1432,8 @@ function render() {
     if (!hasUpdate()) $('portName').textContent = sound && !sound.running ? 'Click anywhere for sound' : connectedPort;
     $('modeName').textContent = MODE_NAMES[s.chordMode];
     $('splitName').textContent = noteName(engine.settings.splitPoint);
+    $('splitInfo').hidden = s.chordMode === 'fullKeyboard';
+    $('tempoLock').setAttribute('aria-pressed', String(tempoLock));
     if (document.activeElement !== tempoInput) tempoInput.value = String(Math.round(s.tempo));
     const vol = s.styleVolume === 0 ? '0 dB' : `${s.styleVolume > 0 ? '+' : '−'}${Math.abs(s.styleVolume)} dB`;
     if ($('styleVolNum').textContent !== vol) $('styleVolNum').textContent = vol;
@@ -1374,6 +1461,7 @@ function render() {
       b.classList.toggle('selected', !s.running && b.dataset.id === s.lastMain);
     });
     $('sync').setAttribute('aria-pressed', String(s.syncStart));
+    $('acmp').setAttribute('aria-pressed', String(s.accompaniment));
     $('syncStop').setAttribute('aria-pressed', String(s.syncStop));
     $('fadeBtn').textContent = s.running ? 'Fade Out' : 'Fade In';
     $('fadeBtn').classList.toggle('active', s.fading !== null);

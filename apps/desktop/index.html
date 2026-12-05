@@ -54,6 +54,7 @@
               <option value="fingered">Fingered: play full chords (any inversion; the bass plays the root)</option>
               <option value="onBass">Fingered On Bass: the lowest key is the bass, for C/E, G/B…</option>
               <option value="multi">Multi Finger: full chords, or one-finger shortcuts</option>
+              <option value="fullKeyboard">Full Keyboard: no split; play chords anywhere, both hands play the melody</option>
               <option value="single">Single Finger: one key = major, add a key to its left for minor / 7th</option>
             </select>
           </label>
@@ -69,6 +70,8 @@
             </select>
           </label>
           <label class="check"><input id="syncStopSetting" type="checkbox" /> Synchro Stop: lifting your left hand stops the band</label>
+          <label class="check"><input id="chordMemorySetting" type="checkbox" checked /> Hold: the band keeps playing your last chord after you lift your left hand (off: bass and chords rest, drums keep going)</label>
+          <label class="check"><input id="manualBassSetting" type="checkbox" /> Manual Bass: your lowest left-hand key plays the bass line instead of the style's bass</label>
         </section>
         <section class="panel controls-panel" aria-labelledby="controlsTitle">
           <h2 id="controlsTitle">Pedals and controllers</h2>
@@ -136,6 +139,7 @@
           </label>
           <button id="tempoUp" class="icon" aria-label="Faster">+</button>
           <button id="tapBtn" class="tap">Tap</button>
+          <button id="tempoLock" class="tap" aria-pressed="false" title="Tempo lock: changing style or registration keeps this tempo">Lock</button>
           <div id="beats" class="beats" aria-hidden="true"></div>
         </div>
 
@@ -167,7 +171,7 @@
         <div class="card chord">
           <div class="label">Chord</div>
           <div id="chord" class="big">—</div>
-          <div class="muted small"><span id="modeName">Fingered</span> · left hand below <span id="splitName">F#3</span></div>
+          <div class="muted small"><span id="modeName">Fingered</span><span id="splitInfo"> · left hand below <span id="splitName">F#3</span></span></div>
         </div>
         <div class="card now">
           <div id="nowLabel" class="label">Stopped</div>
@@ -212,7 +216,8 @@
           <button data-cmd="main" data-id="mainC">Main C</button>
           <button data-cmd="main" data-id="mainD">Main D</button>
         </div>
-        <div class="grid6 transport">
+        <div class="grid7 transport">
+          <button id="acmp" aria-pressed="false" title="ACMP: the full accompaniment. Off: drums and bass only">ACMP</button>
           <button data-cmd="fill">Fill</button>
           <button data-cmd="break">Break</button>
           <button id="fadeBtn">Fade In</button>
@@ -291,7 +296,8 @@
         <h1 id="voicesTitle">Right voice</h1>
         <button class="secondary back" data-back>Done</button>
       </header>
-      <p class="muted small">Tap a voice and play: it changes straight away.</p>
+      <p class="muted small">Tap a voice and play: it changes straight away. Tap ☆ to keep a voice in your favourites.</p>
+      <input id="voiceSearch" type="search" class="voice-search" placeholder="Search voices (for example organ, strings, guitar)" aria-label="Search voices" />
       <nav id="voiceGroups" class="tabs" aria-label="Voice groups"></nav>
       <ul id="voiceList" class="pick-list"></ul>
     </main>

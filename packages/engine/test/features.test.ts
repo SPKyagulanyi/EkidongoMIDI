@@ -192,3 +192,86 @@ describe('style volume', () => {
     expect(e.status(2).styleVolume).toBe(0);
   });
 });
+
+describe('hold (chord memory)', () => {
+  const pitchedOns = (evs: MidiEvent[]) => ons(evs).filter((e) => (e.data[0]! & 0x0f) !== 9);
+  const drumOns = (evs: MidiEvent[]) => ons(evs).filter((e) => (e.data[0]! & 0x0f) === 9);
+
+  it('on (default): the band keeps the chord after the left hand lets go', () => {
+    const e = new ArrangerEngine(style);
+    e.input([0x90, 48, 90], 0);
+    e.tick(30);
+    e.input([0x80, 48, 0], 100);
+    expect(pitchedOns(e.tick(2100)).length).toBeGreaterThan(0);
+  });
+
+  it('off: bass and chords rest until the next chord, the drums keep going', () => {
+    const e = new ArrangerEngine(style, { chordMemory: false });
+    e.input([0x90, 48, 90], 0);
+    e.tick(30);
+    e.input([0x80, 48, 0], 100);
+    const resting = e.tick(2100);
+    expect(pitchedOns(resting)).toHaveLength(0);
+    expect(drumOns(resting).length).toBeGreaterThan(0);
+    expect(e.status(2100).running).toBe(true);
+    expect(e.status(2100).muted).toEqual([]); // not shown as muted in the mixer
+    e.input([0x90, 43, 90], 2100);
+    e.tick(2130);
+    expect(pitchedOns(e.tick(4100)).length).toBeGreaterThan(0);
+  });
+});
+
+describe('full keyboard', () => {
+  it('plays every key as melody and reads chords from full chords only', () => {
+    const e = new ArrangerEngine(style, { chordMode: 'fullKeyboard', syncStart: false });
+    const thru = (evs: MidiEvent[]) => evs.filter((x) => (x.data[0]! & 0x0f) === 0).map((x) => x.data[1]);
+    expect(thru(e.input([0x90, 40, 90], 0))).toEqual([40]); // a low key still plays (no split)
+    e.input([0x90, 45, 90], 0);
+    e.input([0x90, 48, 90], 0);
+    e.tick(30);
+    expect(e.status(30).chord).toBe('Am');
+    for (const n of [40, 45, 48]) e.input([0x80, n, 0], 40);
+    e.input([0x90, 74, 90], 50); // a melody note alone
+    e.tick(80);
+    expect(e.status(80).chord).toBe('Am');
+    // A chord in the left hand with a melody note above it: the lowest group decides.
+    e.input([0x90, 43, 90], 100); e.input([0x90, 47, 90], 100); e.input([0x90, 50, 90], 100);
+    e.tick(130);
+    expect(e.status(130).chord).toBe('G');
+  });
+});
+
+describe('manual bass', () => {
+  it('silences the style bass and plays the lowest left key an octave down on its sound', () => {
+    const e = new ArrangerEngine(style, { manualBass: true, syncStart: false });
+    const bassCh = style.parts.find((p) => p.role === 'bass')!.channel - 1;
+    const down = e.input([0x90, 48, 90], 0);
+    expect(down).toContainEqual({ t: 0, data: [0x90 | bassCh, 36, 90] });
+    const lower = e.input([0x90, 43, 80], 10); // a lower key takes over
+    expect(lower).toContainEqual({ t: 10, data: [0x80 | bassCh, 36, 0] });
+    expect(lower).toContainEqual({ t: 10, data: [0x90 | bassCh, 31, 80] });
+    e.input([0x80, 48, 0], 20);
+    expect(e.input([0x80, 43, 0], 30)).toContainEqual({ t: 30, data: [0x80 | bassCh, 31, 0] });
+    // The style's own bass never plays.
+    e.command({ type: 'chord', chord: { root: 0, bass: 0, quality: '', intervals: [0, 4, 7], name: 'C' } }, 40);
+    e.command({ type: 'start' }, 40);
+    expect(ons(e.tick(2100)).filter((x) => (x.data[0]! & 0x0f) === bassCh)).toHaveLength(0);
+  });
+});
+
+describe('ACMP', () => {
+  it('off: only drums and bass play; on: the full accompaniment', () => {
+    const roleOf = new Map(style.parts.map((p) => [p.channel - 1, p.role]));
+    const roles = (evs: MidiEvent[]) => new Set(ons(evs).map((x) => roleOf.get(x.data[0]! & 0x0f)));
+    const e = new ArrangerEngine(style, { accompaniment: false });
+    e.input([0x90, 48, 90], 0);
+    e.tick(30);
+    const off = roles(e.tick(2100));
+    expect([...off].sort()).toEqual(['bass', 'drums']);
+    expect(e.status(2100).muted).toEqual([]); // not shown as muted in the mixer
+    e.command({ type: 'config', config: { accompaniment: true } }, 2100);
+    const on = roles(e.tick(6100));
+    expect(on.size).toBeGreaterThan(2);
+    expect(e.status(6100).accompaniment).toBe(true);
+  });
+});

@@ -25,6 +25,8 @@ export interface Registration {
   sectionLevels?: Record<SectionGroup, number>;
   reverbType?: number | null;
   chorusType?: number | null;
+  /** ACMP on or off (added later; older registrations leave it as it is). */
+  accompaniment?: boolean;
 }
 
 export interface SetlistEntry {
@@ -135,6 +137,7 @@ export function capture(name: string, s: EngineStatus, splitPoint: number): Regi
     sectionLevels: { ...s.sectionLevels },
     reverbType: s.master.reverbType,
     chorusType: s.master.chorusType,
+    accompaniment: s.accompaniment,
   };
 }
 
@@ -162,6 +165,7 @@ export function recallPlan(reg: Registration, current: EngineStatus, freeze: boo
     config: { layerOn: reg.layerOn, splitPoint: reg.splitPoint, chordMode: reg.chordMode, syncStop: reg.syncStop },
   });
   if (freeze) return { commands };
+  if (reg.accompaniment !== undefined) commands.push({ type: 'config', config: { accompaniment: reg.accompaniment } });
 
   const styleId = reg.styleId !== current.styleId ? reg.styleId : undefined;
   commands.push({ type: 'tempo', bpm: reg.tempo }, { type: 'main', id: reg.main });

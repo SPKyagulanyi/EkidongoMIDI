@@ -18,7 +18,17 @@ export interface MixerContext {
   rustNow: () => number;
   back: () => void;
   saveMaster: (m: MasterSettings) => void;
+  /** The built-in sound's master EQ, in dB per band; null when the keyboard makes the sound. */
+  eq: () => { values: Record<'low' | 'mid' | 'high', number>; set: (band: 'low' | 'mid' | 'high', db: number) => void } | null;
 }
+
+const EQ_LABELS = { low: 'Low', mid: 'Mid', high: 'High' } as const;
+const EQ_DB = 12;
+/** Knob value (0-127, 64 = flat) to dB in half-dB steps, and back. */
+const knobToDb = (v: number) => Math.round(((v - 64) / 63.5) * EQ_DB * 2) / 2;
+const dbToKnob = (db: number) => clamp(64 + (db / EQ_DB) * 63.5);
+/** Short enough to sit inside a knob; the heading says dB. */
+const fmtDb = (db: number) => (db === 0 ? '0' : `${db > 0 ? '+' : MINUS}${Math.abs(db)}`);
 
 type Channel =
   | { kind: 'part'; id: string }
@@ -218,6 +228,8 @@ export function createMixer(ctx: MixerContext) {
   let strips: Strip[] = [];
   const sectionCtl = new Map<SectionGroup, { root: HTMLElement; ctl: Control }>();
   let masterFader: Control | null = null;
+  const eqKnobs = new Map<'low' | 'mid' | 'high', Control>();
+  const eqBox = el('div', { className: 'master-eq' });
   const reverbSel = el('select', { id: 'mixReverbType' });
   const chorusSel = el('select', { id: 'mixChorusType' });
 
@@ -356,7 +368,20 @@ export function createMixer(ctx: MixerContext) {
       el('label', { className: 'master-field' }, el('span', { textContent: 'Reverb type' }), reverbSel),
       el('label', { className: 'master-field' }, el('span', { textContent: 'Chorus type' }), chorusSel),
       // Measured: the Roland FP-30X ignores both (GM2 and GS); the built-in sound follows them.
+      eqBox,
       el('p', { className: 'muted small master-note', textContent: 'Some keyboards keep their own reverb and chorus type. The built-in sound always follows.' }),
+    );
+    eqBox.replaceChildren(
+      el('h3', { className: 'group-label', textContent: 'Built-in sound EQ' }),
+      el('div', { className: 'eq-knobs' }, ...(['low', 'mid', 'high'] as const).map((band) => {
+        const k = control({
+          kind: 'knob', bipolar: true, label: EQ_LABELS[band], name: `${EQ_LABELS[band]} EQ, in dB`,
+          format: (v) => fmtDb(knobToDb(v)), reset: () => 64,
+          onInput: (v) => ctx.eq()?.set(band, knobToDb(v)),
+        });
+        eqKnobs.set(band, k);
+        return k.el;
+      })),
     );
 
     $('mixClearSolo').addEventListener('click', () => command({ type: 'clearSolo' }));
@@ -435,6 +460,9 @@ export function createMixer(ctx: MixerContext) {
       root.classList.toggle('missing', !s.available.some((id) => sectionGroup(id) === g));
     }
     masterFader?.set(s.master.volume);
+    const eq = ctx.eq();
+    eqBox.hidden = !eq;
+    if (eq) for (const [band, k] of eqKnobs) k.set(dbToKnob(eq.values[band]));
     if (document.activeElement !== reverbSel) reverbSel.value = s.master.reverbType === null ? '' : String(s.master.reverbType);
     if (document.activeElement !== chorusSel) chorusSel.value = s.master.chorusType === null ? '' : String(s.master.chorusType);
 

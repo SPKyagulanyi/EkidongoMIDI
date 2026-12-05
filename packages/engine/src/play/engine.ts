@@ -39,6 +39,18 @@ export interface EngineConfig {
   syncStart: boolean;
   /** Stop the band when every left-hand key is released (and restart on the next chord). */
   syncStop: boolean;
+  /**
+   * Hold (chord memory): the band keeps playing the last chord after the left hand lets go. Off: bass
+   * and chord parts rest until the next chord, while the drums keep going.
+   */
+  chordMemory: boolean;
+  /**
+   * ACMP: the full accompaniment. Off: only the drums and bass play (chord, pad and phrase parts
+   * rest), as on a Yamaha keyboard with ACMP off.
+   */
+  accompaniment: boolean;
+  /** Manual Bass: the style's bass rests and the lowest left-hand key plays the bass line, on its sound. */
+  manualBass: boolean;
   /** Length of Fade In / Fade Out. */
   fadeMs: number;
   /** Set false when the platform passes the right hand through itself (desktop does, in Rust). */
@@ -64,6 +76,9 @@ export const DEFAULT_CONFIG: EngineConfig = {
   chordMode: 'fingered',
   syncStart: true,
   syncStop: false,
+  chordMemory: true,
+  accompaniment: true,
+  manualBass: false,
   fadeMs: 4000,
   thruInEngine: true,
   lookaheadMs: 40,
@@ -118,6 +133,8 @@ export interface EngineStatus {
   quartersPerBeat: number;
   syncStart: boolean;
   syncStop: boolean;
+  /** ACMP: the full accompaniment (off: drums and bass only). */
+  accompaniment: boolean;
   chordMode: ChordMode;
   /** The style volume, in dB (0 = as the style was made). */
   styleVolume: number;
@@ -177,12 +194,17 @@ export class ArrangerEngine {
   private master: MasterSettings = { ...DEFAULT_MASTER };
   private fade: Fade | null = null;
   private styleDb = 0;
+  /** Chord memory off and every chord key released: the pitched parts rest. */
+  private resting = false;
+  /** The key sounding as manual bass, and the channel it sounds on. */
+  private manualBassNote: { note: number; ch: number } | null = null;
 
   constructor(style: Style, config: Partial<EngineConfig> = {}, now = 0) {
     this.config = { ...DEFAULT_CONFIG, ...config, voices: { ...DEFAULT_CONFIG.voices, ...config.voices } };
     this.player = new StylePlayer(style);
     this.pending.push(...this.player.setupEvents(now), ...this.expression(now, 127));
     for (const slot of ['right', 'layer', 'left'] as const) this.pending.push(...this.voiceEvents(slot, now));
+    if (this.config.manualBass || !this.config.accompaniment) this.applyMutes(now);
   }
 
   get settings(): Readonly<EngineConfig> {
@@ -232,10 +254,15 @@ export class ArrangerEngine {
     });
   }
 
-  /** A part sounds unless muted, or unless something else is soloed. */
+  /**
+   * A part sounds unless muted, or unless something else is soloed; pitched parts also rest while the
+   * chord is released (chord memory off), and the bass while you play it yourself (manual bass).
+   */
   private applyMutes(now: number): void {
     for (const p of this.player.style.parts) {
-      const silent = this.userMuted.has(p.id) || (this.soloed.size > 0 && !this.soloed.has(p.id));
+      const silent = this.userMuted.has(p.id) || (this.soloed.size > 0 && !this.soloed.has(p.id))
+        || (this.resting && p.role !== 'drums') || (this.config.manualBass && p.role === 'bass')
+        || (!this.config.accompaniment && p.role !== 'drums' && p.role !== 'bass');
       if (silent !== this.player.isMuted(p.id)) this.player.setMuted(p.id, silent, now);
     }
   }
@@ -290,9 +317,14 @@ export class ArrangerEngine {
     this.userMuted = new Set();
     this.soloed = new Set();
     this.styleDb = 0; // each style has its own volume: the app sets it again after loading
+    if (this.manualBassNote) {
+      this.pending.push({ t: now, data: [0x80 | this.manualBassNote.ch, this.manualBassNote.note, 0] });
+      this.manualBassNote = null;
+    }
     for (const g of SECTION_GROUPS) this.player.setSectionLevel(g, this.sectionLevels[g]);
     this.player.setChord(chord, now);
     this.pending.push(...this.player.setupEvents(now), ...this.expression(now, 127));
+    this.applyMutes(now); // manual bass and a resting chord carry over to the new style
   }
 
   /** Handle one MIDI message from the keyboard. Returns events to send now (pass-through). */
@@ -303,23 +335,34 @@ export class ArrangerEngine {
     const c = this.config;
     if (type === 0x90 || type === 0x80) {
       const on = type === 0x90 && d2 > 0;
-      if (c.splitEnabled && d1 < c.splitPoint) {
+      // Full Keyboard: no split; every key plays the melody and chords are read from the whole keyboard.
+      const full = c.chordMode === 'fullKeyboard';
+      const chordKey = full || (c.splitEnabled && d1 < c.splitPoint);
+      if (chordKey) {
         if (on) {
           this.leftHeld.add(d1);
           this.chordDueAt = now + c.chordGatherMs;
-          if (c.leftVoiceOn) {
+          if (c.leftVoiceOn && !full) {
             out.push({ t: now, data: [0x90 | (c.leftChannel - 1), d1, d2] });
             this.leftSounding.add(d1);
           }
         } else {
           this.leftHeld.delete(d1);
           if (this.leftSounding.delete(d1)) out.push({ t: now, data: [0x80 | (c.leftChannel - 1), d1, 0] });
-          if (c.syncStop && this.leftHeld.size === 0 && this.player.isRunning) {
-            this.chordDueAt = null;
-            this.stopNow(now);
+          if (this.leftHeld.size === 0) {
+            if (c.syncStop && this.player.isRunning) {
+              this.chordDueAt = null;
+              this.stopNow(now);
+            } else if (!c.chordMemory && !this.resting) {
+              this.chordDueAt = null;
+              this.resting = true;
+              this.applyMutes(now);
+            }
           }
         }
-      } else if (c.thruInEngine) {
+        if (!full) out.push(...this.manualBass(on ? d2 : 0, now));
+      }
+      if ((full || !chordKey) && c.thruInEngine) {
         out.push(...this.rightHand(d1, on ? d2 : 0, now));
       }
     } else if (type === 0xb0 && c.thruInEngine && d1 !== 122) {
@@ -456,7 +499,18 @@ export class ArrangerEngine {
         break;
       }
       case 'chord': this.applyChord(cmd.chord, now); break;
-      case 'config': this.config = { ...this.config, ...cmd.config }; break;
+      case 'config': {
+        const before = this.config;
+        this.config = { ...this.config, ...cmd.config };
+        if (this.config.chordMemory && this.resting) this.resting = false;
+        if (before.manualBass !== this.config.manualBass && !this.config.manualBass && this.manualBassNote) {
+          this.pending.push({ t: now, data: [0x80 | this.manualBassNote.ch, this.manualBassNote.note, 0] });
+          this.manualBassNote = null;
+        }
+        if (before.chordMemory !== this.config.chordMemory || before.manualBass !== this.config.manualBass
+          || before.accompaniment !== this.config.accompaniment) this.applyMutes(now);
+        break;
+      }
     }
   }
 
@@ -501,7 +555,29 @@ export class ArrangerEngine {
     }
   }
 
+  /** Manual bass: the lowest held chord key sounds on the style's bass, an octave down. */
+  private manualBass(velocity: number, now: number): MidiEvent[] {
+    const out: MidiEvent[] = [];
+    const bass = this.config.manualBass ? this.player.style.parts.find((p) => p.role === 'bass') : undefined;
+    const lowest = bass && this.leftHeld.size ? Math.min(...this.leftHeld) : null;
+    const want = lowest === null || !bass ? null : { note: Math.max(0, lowest - 12), ch: bass.channel - 1 };
+    const cur = this.manualBassNote;
+    if (cur && (!want || cur.note !== want.note || cur.ch !== want.ch)) {
+      out.push({ t: now, data: [0x80 | cur.ch, cur.note, 0] });
+      this.manualBassNote = null;
+    }
+    if (want && !this.manualBassNote && velocity > 0) {
+      out.push({ t: now, data: [0x90 | want.ch, want.note, velocity] });
+      this.manualBassNote = want;
+    }
+    return out;
+  }
+
   private applyChord(chord: Chord, now: number): void {
+    if (this.resting) {
+      this.resting = false;
+      this.applyMutes(now);
+    }
     this.player.setChord(chord, now);
     if (this.config.syncStart && !this.player.isRunning) this.player.start(now);
   }
@@ -542,6 +618,7 @@ export class ArrangerEngine {
       quartersPerBeat: (4 * style.timeSignature[0]) / style.timeSignature[1] / beatsPerBar,
       syncStart: this.config.syncStart,
       syncStop: this.config.syncStop,
+      accompaniment: this.config.accompaniment,
       chordMode: this.config.chordMode,
       styleVolume: this.styleDb,
       fading: this.fade?.dir ?? null,

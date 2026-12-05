@@ -19,7 +19,7 @@
 export type ControlDevice = 'keyboard' | 'controller';
 
 export const CONTROL_ACTIONS = [
-  'startStop', 'syncStart', 'nextMain', 'prevMain', 'fill', 'break', 'intro', 'ending',
+  'startStop', 'syncStart', 'acmp', 'nextMain', 'prevMain', 'fill', 'break', 'intro', 'ending',
   'mainA', 'mainB', 'mainC', 'mainD', 'tapTempo', 'fade', 'nextSong', 'prevSong', 'reset',
 ] as const;
 export type ControlAction = (typeof CONTROL_ACTIONS)[number];
@@ -27,6 +27,7 @@ export type ControlAction = (typeof CONTROL_ACTIONS)[number];
 export const ACTION_NAMES: Record<ControlAction, string> = {
   startStop: 'Start / Stop',
   syncStart: 'Sync Start on / off',
+  acmp: 'ACMP on / off',
   nextMain: 'Next Main',
   prevMain: 'Previous Main',
   fill: 'Fill',
