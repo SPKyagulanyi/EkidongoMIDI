@@ -88,6 +88,8 @@ export type EngineCommand =
   | { type: 'tempo'; bpm: number }
   | { type: 'mute'; part: string; muted: boolean }
   | { type: 'partVolume'; part: string; volume: number }
+  /** The whole style louder or quieter, in dB (-24 to +12), on top of the part volumes. */
+  | { type: 'styleVolume'; db: number }
   /** Pan, effect sends, tone and envelope for one style part. */
   | { type: 'partMix'; part: string; mix: Partial<ChannelMix> }
   /** Hear only the soloed parts (a temporary listening aid: not saved in registrations). */
@@ -117,6 +119,8 @@ export interface EngineStatus {
   syncStart: boolean;
   syncStop: boolean;
   chordMode: ChordMode;
+  /** The style volume, in dB (0 = as the style was made). */
+  styleVolume: number;
   fading: 'in' | 'out' | null;
   muted: string[];
   soloed: string[];
@@ -172,6 +176,7 @@ export class ArrangerEngine {
   private sectionLevels: Record<SectionGroup, number> = { ...DEFAULT_SECTION_LEVELS };
   private master: MasterSettings = { ...DEFAULT_MASTER };
   private fade: Fade | null = null;
+  private styleDb = 0;
 
   constructor(style: Style, config: Partial<EngineConfig> = {}, now = 0) {
     this.config = { ...DEFAULT_CONFIG, ...config, voices: { ...DEFAULT_CONFIG.voices, ...config.voices } };
@@ -209,6 +214,24 @@ export class ArrangerEngine {
     return { pan: p?.pan ?? 64, reverb: p?.reverb ?? 40, chorus: p?.chorus ?? 0, ...NEUTRAL_TONE, ...this.partMix.get(partId) };
   }
 
+  /**
+   * The style volume for one part: its volume (CC7) scaled by the gain, and beyond 127 the rest as a
+   * velocity boost. GM keyboards follow dB = 40 log10(value / 127) for both, so the gain splits cleanly.
+   */
+  private styleGain(base: number): { cc: number; vel: number } {
+    const want = base * 10 ** (this.styleDb / 40);
+    return want <= 127 ? { cc: clamp7(want), vel: 1 } : { cc: 127, vel: want / 127 };
+  }
+
+  /** Every part's volume with the style volume applied (and its velocity boost set in the player). */
+  private styleVolumeEvents(t: number): MidiEvent[] {
+    return this.player.style.parts.map((p) => {
+      const g = this.styleGain(this.partVolumes.get(p.id) ?? p.volume);
+      this.player.setVelocityGain(p.id, g.vel);
+      return { t, data: [0xb0 | (p.channel - 1), 7, g.cc] };
+    });
+  }
+
   /** A part sounds unless muted, or unless something else is soloed. */
   private applyMutes(now: number): void {
     for (const p of this.player.style.parts) {
@@ -232,9 +255,8 @@ export class ArrangerEngine {
   resendSetup(now: number): void {
     const parts = this.player.style.parts;
     this.pending.push(...this.player.setupEvents(now), ...this.expression(now, 127));
+    this.pending.push(...this.styleVolumeEvents(now));
     for (const p of parts) {
-      const v = this.partVolumes.get(p.id);
-      if (v !== undefined) this.pending.push({ t: now, data: [0xb0 | (p.channel - 1), 7, v] });
       const mix = this.partMix.get(p.id);
       if (mix) this.pending.push(...this.mixEvents(p.channel - 1, mix, now));
     }
@@ -267,6 +289,7 @@ export class ArrangerEngine {
     this.partMix = new Map();
     this.userMuted = new Set();
     this.soloed = new Set();
+    this.styleDb = 0; // each style has its own volume: the app sets it again after loading
     for (const g of SECTION_GROUPS) this.player.setSectionLevel(g, this.sectionLevels[g]);
     this.player.setChord(chord, now);
     this.pending.push(...this.player.setupEvents(now), ...this.expression(now, 127));
@@ -398,7 +421,16 @@ export class ArrangerEngine {
         if (!part) break;
         const v = Math.max(0, Math.min(127, Math.round(cmd.volume)));
         this.partVolumes.set(part.id, v);
-        this.pending.push({ t: now, data: [0xb0 | (part.channel - 1), 7, v] });
+        const g = this.styleGain(v);
+        p.setVelocityGain(part.id, g.vel);
+        this.pending.push({ t: now, data: [0xb0 | (part.channel - 1), 7, g.cc] });
+        break;
+      }
+      case 'styleVolume': {
+        const db = Math.max(-24, Math.min(12, Math.round(cmd.db * 2) / 2));
+        if (db === this.styleDb) break;
+        this.styleDb = db;
+        this.pending.push(...this.styleVolumeEvents(now));
         break;
       }
       case 'voice': {
@@ -511,6 +543,7 @@ export class ArrangerEngine {
       syncStart: this.config.syncStart,
       syncStop: this.config.syncStop,
       chordMode: this.config.chordMode,
+      styleVolume: this.styleDb,
       fading: this.fade?.dir ?? null,
       muted: style.parts.filter((p) => this.userMuted.has(p.id)).map((p) => p.id),
       soloed: style.parts.filter((p) => this.soloed.has(p.id)).map((p) => p.id),

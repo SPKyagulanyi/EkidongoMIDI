@@ -322,3 +322,4 @@ button.mini kbd { margin-left: 6px; }
 .controls-list li.learning { background: var(--surface2); outline: 1px solid var(--accent, var(--line)); }
 .controls-list .cname { font-weight: 600; }
 .controls-list .cwhat { font-size: 13px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.vol-field { display: inline-flex; align-items: baseline; gap: 6px; min-height: 48px; padding: 0 12px; border: 2px solid var(--line); border-radius: 12px; background: var(--surface); font-variant-numeric: tabular-nums; }

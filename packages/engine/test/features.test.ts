@@ -31,6 +31,29 @@ describe('chord modes', () => {
   it('fingered ignores single-finger meaning', () => {
     expect(name([47, 48], 'fingered')).not.toBe('C7');
   });
+
+  it('fingered plays the root in the bass for any inversion; on bass plays the lowest key', () => {
+    expect(name([52, 55, 60], 'fingered')).toBe('C'); // E-G-C: a comfortable C
+    expect(name([52, 55, 60], 'onBass')).toBe('C/E');
+    expect(name([47, 50, 55], 'onBass')).toBe('G/B');
+    expect(name([43, 45, 48, 52], 'onBass')).toBe('Am7/G');
+    expect(detectChordWithMode([50, 60, 64, 67], 'onBass')?.bass).toBe(2); // D under C-E-G: bass D
+    expect(name([48, 52, 55], 'onBass')).toBe('C'); // root position stays plain
+    expect(name([52, 55, 60], 'multi')).toBe('C'); // multi finger, like fingered
+  });
+
+  it('the bass part follows the mode', () => {
+    const bassNotes = (mode: 'fingered' | 'onBass') => {
+      const e = new ArrangerEngine(style, { chordMode: mode });
+      // E-G-C below the split point, pressed together.
+      const out = [...e.input([0x90, 40, 90], 0), ...e.input([0x90, 43, 90], 0), ...e.input([0x90, 48, 90], 0), ...e.tick(400)];
+      // The band starts with the first key; take the lowest pitched note once all three are down.
+      const pitched = ons(out).filter((ev) => ev.t >= 400 && (ev.data[0]! & 0x0f) !== 9).map((ev) => ev.data[1]!);
+      return Math.min(...pitched) % 12;
+    };
+    expect(bassNotes('fingered')).toBe(0); // C
+    expect(bassNotes('onBass')).toBe(4); // E
+  });
 });
 
 describe('synchro stop', () => {
@@ -125,5 +148,47 @@ describe('right hand from outside the keyboard', () => {
     e.command({ type: 'config', config: { layerOn: false } }, 7);
     // The note-off still reaches the layer, so nothing is left hanging.
     expect(e.rightHand(72, 0, 8).map((x) => x.data)).toEqual([[0x80, 72, 0], [0x81, 72, 0]]);
+  });
+});
+
+describe('style volume', () => {
+  const cc7 = (evs: MidiEvent[]) => cc(evs, 7).map((e) => e.data[2]);
+  const keysVel = (e: ArrangerEngine, t: number) => {
+    e.command({ type: 'chord', chord: { root: 0, bass: 0, quality: '', intervals: [0, 4, 7], name: 'C' } }, t);
+    e.command({ type: 'start' }, t);
+    return ons(e.tick(t + 100)).filter((ev) => (ev.data[0]! & 0x0f) !== 9).map((ev) => ev.data[2]!);
+  };
+
+  it('cuts with the part volumes only', () => {
+    const e = new ArrangerEngine(style, { syncStart: false });
+    e.tick(0);
+    e.command({ type: 'styleVolume', db: -6 }, 0);
+    const vols = e.status(1).parts.map((p) => p.volume);
+    expect(cc7(e.tick(1))).toEqual(vols.map((v) => Math.round(v * 10 ** (-6 / 40)))); // -6 dB: x 0.708
+    expect(e.status(1).styleVolume).toBe(-6);
+    expect(e.status(1).parts.map((p) => p.volume)).toEqual(vols); // the mixer still shows the part volumes
+  });
+
+  it('boosts past 127 by playing the notes harder', () => {
+    const plain = keysVel(new ArrangerEngine(style, { syncStart: false }), 0);
+    const e = new ArrangerEngine(style, { syncStart: false });
+    e.command({ type: 'styleVolume', db: 8 }, 0);
+    expect(cc7(e.tick(0)).slice(-3)).toEqual([127, 127, 127]);
+    const louder = keysVel(e, 0);
+    // The keys part (volume 90) at +8 dB wants 90 x 1.585 = 142.6: CC7 127, the rest as velocity x 1.123.
+    const keysVol = e.status(0).parts.find((p) => p.id === 'keys')!.volume;
+    const velGain = (keysVol * 10 ** (8 / 40)) / 127;
+    expect(louder[0]).toBe(Math.min(127, Math.round(plain[0]! * velGain)));
+    expect(louder[0]).toBeGreaterThan(plain[0]!);
+  });
+
+  it('applies to a part volume changed afterwards, and resets with a new style', () => {
+    const e = new ArrangerEngine(style, { syncStart: false });
+    e.command({ type: 'styleVolume', db: -6 }, 0);
+    e.tick(0);
+    e.command({ type: 'partVolume', part: 'bass', volume: 120 }, 0);
+    expect(cc7(e.tick(1))).toEqual([85]); // 120 * 0.708
+    e.loadStyle(style, 2);
+    expect(e.status(2).styleVolume).toBe(0);
   });
 });

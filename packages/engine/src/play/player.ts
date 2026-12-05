@@ -46,6 +46,7 @@ export class StylePlayer {
   private immediate: MidiEvent[] = [];
   private readonly muted = new Set<string>();
   private sectionLevels: Record<SectionGroup, number> = { ...DEFAULT_SECTION_LEVELS };
+  private velocityGain = new Map<string, number>();
   readonly style: Style;
 
   constructor(style: Style) {
@@ -144,6 +145,12 @@ export class StylePlayer {
   }
 
   /** Level for a group of sections (100 = as written); scales the velocity of notes from now on. */
+  /** Scale one part's note velocities (the style volume's boost beyond the part volume). 1 = as written. */
+  setVelocityGain(partId: string, gain: number): void {
+    if (gain === 1) this.velocityGain.delete(partId);
+    else this.velocityGain.set(partId, Math.max(0, gain));
+  }
+
   setSectionLevel(group: SectionGroup, level: number): void {
     this.sectionLevels[group] = Math.max(0, Math.min(127, Math.round(level)));
   }
@@ -237,11 +244,12 @@ export class StylePlayer {
     for (const [partId, events] of Object.entries(sec.phrases)) {
       const part = this.parts.get(partId);
       if (!part || this.muted.has(partId)) continue;
+      const gain = level * (this.velocityGain.get(partId) ?? 1);
       for (const e of events) {
         if (e.t < lo || e.t >= hi) continue;
         const time = this.barStart + this.ms(e.t - lo + this.swingTicks(e.t));
         if (time < from || time >= to) continue;
-        this.play(part, level === 1 ? e : { ...e, v: Math.max(1, Math.min(127, Math.round(e.v * level))) }, time, out);
+        this.play(part, gain === 1 ? e : { ...e, v: Math.max(1, Math.min(127, Math.round(e.v * gain))) }, time, out);
       }
     }
   }

@@ -51,7 +51,8 @@
           <h2>Playing</h2>
           <label>Chord detection
             <select id="chordMode">
-              <option value="fingered">Fingered: play full chords</option>
+              <option value="fingered">Fingered: play full chords (any inversion; the bass plays the root)</option>
+              <option value="onBass">Fingered On Bass: the lowest key is the bass, for C/E, G/B…</option>
               <option value="multi">Multi Finger: full chords, or one-finger shortcuts</option>
               <option value="single">Single Finger: one key = major, add a key to its left for minor / 7th</option>
             </select>
@@ -136,6 +137,12 @@
           <button id="tempoUp" class="icon" aria-label="Faster">+</button>
           <button id="tapBtn" class="tap">Tap</button>
           <div id="beats" class="beats" aria-hidden="true"></div>
+        </div>
+
+        <div class="tempo-group style-vol" role="group" aria-label="Style volume">
+          <button id="styleVolDown" class="icon" aria-label="Style quieter">−</button>
+          <button id="styleVolValue" class="vol-field" title="This style's volume, remembered for this style. Click to set it back to 0 dB."><span class="muted small">Style vol</span> <b id="styleVolNum"></b></button>
+          <button id="styleVolUp" class="icon" aria-label="Style louder">+</button>
         </div>
 
         <div class="row wrap">

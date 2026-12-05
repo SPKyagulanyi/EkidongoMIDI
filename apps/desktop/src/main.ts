@@ -49,7 +49,7 @@ const NO_KEYBOARD = '\u0000none';
 const BUILTIN = '\u0000builtin';
 const BUILTIN_LABEL = 'Built-in sound';
 const CATEGORY_ORDER = ['My styles', 'Yamaha (yours)', 'African', 'East African', 'Church', 'Caribbean', 'Latin', 'Pop & RnB', 'Ballroom & March'];
-const MODE_NAMES: Record<ChordMode, string> = { fingered: 'Fingered', multi: 'Multi Finger', single: 'Single Finger' };
+const MODE_NAMES: Record<ChordMode, string> = { fingered: 'Fingered', onBass: 'Fingered On Bass', multi: 'Multi Finger', single: 'Single Finger' };
 
 const { styles, errors } = loadStyles();
 /** Styles that ship with the app (never removable); the rest are the player's own. */
@@ -591,6 +591,7 @@ async function startEngine() {
     command({ type: 'config', config: { thruInEngine: sound !== null } });
     engine.resendSetup(rustNow()); // the sound source may be new, or was switched off
   }
+  applyStyleVolume(style.id);
   await pushThru(engine.settings);
   if (!engineRunning) {
     await runEngine(() => engine!, (data) => onControl(data, 'keyboard'));
@@ -634,11 +635,43 @@ function usable(i: number): Style | null {
   return r.style;
 }
 
+// ---------- Style volume: each style louder or quieter, remembered per style ----------
+
+const SAVED_STYLE_VOLUMES = 'ekidongo.styleVolumes';
+const STYLE_VOLUME_STEP = 2;
+function styleVolumes(): Record<string, number> {
+  try {
+    const v: unknown = JSON.parse(localStorage.getItem(SAVED_STYLE_VOLUMES) ?? '{}');
+    return v && typeof v === 'object' ? (v as Record<string, number>) : {};
+  } catch {
+    return {};
+  }
+}
+/** Send the style's saved volume (0 dB when never changed). */
+function applyStyleVolume(styleId: string) {
+  const db = styleVolumes()[styleId];
+  command({ type: 'styleVolume', db: typeof db === 'number' && Number.isFinite(db) ? db : 0 });
+}
+function setStyleVolume(db: number) {
+  const s = status();
+  if (!s) return;
+  command({ type: 'styleVolume', db });
+  const saved = styleVolumes();
+  const now = status()!.styleVolume;
+  if (now === 0) delete saved[s.styleId];
+  else saved[s.styleId] = now;
+  localStorage.setItem(SAVED_STYLE_VOLUMES, JSON.stringify(saved));
+}
+$('styleVolDown').addEventListener('click', () => setStyleVolume((status()?.styleVolume ?? 0) - STYLE_VOLUME_STEP));
+$('styleVolUp').addEventListener('click', () => setStyleVolume((status()?.styleVolume ?? 0) + STYLE_VOLUME_STEP));
+$('styleVolValue').addEventListener('click', () => setStyleVolume(0));
+
 function selectStyle(i: number) {
   const style = usable(i);
   if (!engine || !style) return;
   styleIndex = i;
   engine.loadStyle(style, rustNow());
+  applyStyleVolume(style.id);
   localStorage.setItem(SAVED_STYLE, style.id);
   showStyle(style);
 }
@@ -1315,6 +1348,10 @@ function render() {
     $('modeName').textContent = MODE_NAMES[s.chordMode];
     $('splitName').textContent = noteName(engine.settings.splitPoint);
     if (document.activeElement !== tempoInput) tempoInput.value = String(Math.round(s.tempo));
+    const vol = s.styleVolume === 0 ? '0 dB' : `${s.styleVolume > 0 ? '+' : '−'}${Math.abs(s.styleVolume)} dB`;
+    if ($('styleVolNum').textContent !== vol) $('styleVolNum').textContent = vol;
+    $<HTMLButtonElement>('styleVolDown').disabled = s.styleVolume <= -24;
+    $<HTMLButtonElement>('styleVolUp').disabled = s.styleVolume >= 12;
     $('nowLabel').textContent = s.fading ? `Fading ${s.fading}` : s.running ? 'Now playing' : s.syncStart ? 'Waiting for your left hand' : 'Stopped';
     $('section').textContent = sectionName(s.running ? s.section : s.lastMain);
     $('next').textContent = s.queue.length
@@ -1361,7 +1398,7 @@ function render() {
 
 // Development builds only: a handle for automated checks (DevTools); compiled out of releases.
 if (import.meta.env.DEV) {
-  (window as unknown as Record<string, unknown>).__ekidongo = { engine: () => engine, sound: () => sound, status, computerKeys, reloadSound, now: rustNow, importStyleFiles };
+  (window as unknown as Record<string, unknown>).__ekidongo = { engine: () => engine, sound: () => sound, status, computerKeys, reloadSound, now: rustNow, importStyleFiles, selectStyleById };
 }
 
 // ---------- Startup: reconnect to the last keyboard automatically ----------
