@@ -5,7 +5,7 @@ import {
 import { open as openDialog, save as saveDialog } from '@tauri-apps/plugin-dialog';
 import { listen } from '@tauri-apps/api/event';
 import {
-  builtinSoundfontStatus, cancelSoundfontDownload, connectPorts, deleteUserStyle, listStyleFiles, disconnectPorts, downloadBuiltinSoundfont, listPorts, listUserStyles, panicNow, pushThru,
+  builtinSoundfontStatus, cancelSoundfontDownload, defaultAudioOutput, openSoundSettings, connectPorts, deleteUserStyle, listStyleFiles, disconnectPorts, downloadBuiltinSoundfont, listPorts, listUserStyles, panicNow, pushThru,
   readMidiFile, readSetupFile, readSoundfont, runEngine, rustNow, saveUserStyle, send, setSound, syncClock, writeSetupFile,
 } from './bridge.ts';
 import { BuiltinSound } from './sound.ts';
@@ -219,7 +219,10 @@ async function connect(input: string, output: string) {
     if (builtin) await startSound();
     else await stopSound();
     sound?.resume();
-    await connectPorts(input === NO_KEYBOARD ? null : input, builtin ? null : output);
+    // Built-in sound with a keyboard that makes its own sound (the same name as an output): turn that
+    // sound off, so the player hears the computer alone, not every key twice.
+    const keyboardOut = builtin && input !== NO_KEYBOARD && (await listPorts()).outputs.includes(input) ? input : null;
+    await connectPorts(input === NO_KEYBOARD ? null : input, builtin ? null : output, keyboardOut);
     const { rttMs } = await syncClock();
     console.info(`[clock] synced, round trip ${rttMs.toFixed(2)} ms`);
     localStorage.setItem(SAVED_PORTS, JSON.stringify({ input, output }));
@@ -850,7 +853,11 @@ async function refreshSoundPanel() {
   if (!downloading) $('sfDownload').textContent = partial ? 'Continue the download' : 'Download the sounds (40 MB, once)';
   $('sfBuiltin').hidden = custom === null;
   $('sfTest').hidden = sound === null;
+  try { $('sfSpeaker').textContent = (await defaultAudioOutput()) ?? "Windows' speaker"; } catch { /* not in the app shell */ }
 }
+$('sfSpeakerChange').addEventListener('click', () => void openSoundSettings());
+// Back from Windows' sound settings: show the speaker now chosen.
+window.addEventListener('focus', () => { if (!$('settings').hidden) void refreshSoundPanel(); });
 
 $('sfPause').addEventListener('click', () => void cancelSoundfontDownload());
 $('sfDownload').addEventListener('click', async () => {

@@ -27,8 +27,13 @@
         </section>
         <section class="panel">
           <h2>Built-in sound</h2>
-          <p class="muted small">Play the band through this computer's speakers or headphones, without a keyboard's own sounds. Choose "Built-in sound" under Sound above.</p>
+          <p class="muted small">Play the band with the app's own sounds, through the speaker Windows uses: this computer, headphones, or your piano. Choose "Built-in sound" under Sound above.</p>
           <p id="sfStatus" class="sf-status">Checking…</p>
+          <div class="row wrap sf-speaker">
+            <p class="muted small">Plays through: <b id="sfSpeaker">Windows' speaker</b></p>
+            <button id="sfSpeakerChange" class="secondary" title="Choose the speaker in Windows' sound settings">Change speaker…</button>
+          </div>
+          <p class="muted small">To hear it from your piano, choose its speaker (for example "Line (Roland Digital Piano)") in Windows' sound settings.</p>
           <div id="sfProgress" class="progress" hidden><div id="sfProgressBar" class="progress-bar"></div></div>
           <div class="row wrap">
             <button id="sfDownload" class="primary" hidden>Download the sounds (40 MB, once)</button>

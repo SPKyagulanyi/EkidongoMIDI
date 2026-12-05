@@ -355,6 +355,8 @@ export function createMixer(ctx: MixerContext) {
       el('div', { className: 'master-fader' }, masterFader.el),
       el('label', { className: 'master-field' }, el('span', { textContent: 'Reverb type' }), reverbSel),
       el('label', { className: 'master-field' }, el('span', { textContent: 'Chorus type' }), chorusSel),
+      // Measured: the Roland FP-30X ignores both (GM2 and GS); the built-in sound follows them.
+      el('p', { className: 'muted small master-note', textContent: 'Some keyboards keep their own reverb and chorus type. The built-in sound always follows.' }),
     );
 
     $('mixClearSolo').addEventListener('click', () => command({ type: 'clearSolo' }));

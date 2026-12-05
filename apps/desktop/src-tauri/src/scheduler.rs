@@ -110,7 +110,10 @@ pub fn run(mut out: MidiOutputConnection, rx: Receiver<Msg>) {
         }
     }
     silence(&mut out);
-    let _ = out.send(&[0xB0, 122, 127]); // Local Control back on: the keyboard plays by itself again
+    // Local Control back on, on every channel: the keyboard plays by itself again.
+    for ch in 0..16u8 {
+        let _ = out.send(&[0xB0 | ch, 122, 127]);
+    }
     out.close();
 }
 

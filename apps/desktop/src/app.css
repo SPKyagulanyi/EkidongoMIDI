@@ -197,6 +197,7 @@ button kbd { margin-left: 8px; background: var(--bg); }
 .master-fader { flex: 1; min-height: 120px; display: flex; justify-content: center; }
 .master-field { display: flex; flex-direction: column; gap: 6px; font-size: 13px; color: var(--muted); }
 .master-field select { color: var(--text); }
+.master-note { margin: 0; line-height: 1.4; }
 
 .mix-sections { display: flex; flex-direction: column; gap: 8px; }
 .sections-row { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 10px; }
@@ -264,6 +265,8 @@ details summary { cursor: pointer; color: var(--muted); }
 
 /* Built-in sound panel */
 .sf-status { margin: 0; }
+.sf-speaker { justify-content: space-between; }
+.sf-speaker p { margin: 0; }
 .progress { height: 8px; overflow: hidden; background: var(--bg); border: 1px solid var(--line); border-radius: 4px; }
 .progress-bar { height: 100%; background: var(--accent); transform: scaleX(0); transform-origin: left; transition: transform 0.2s ease-out; }
 

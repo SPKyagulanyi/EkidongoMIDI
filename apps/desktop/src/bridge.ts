@@ -16,8 +16,12 @@ export interface Ports {
 }
 
 export const listPorts = () => invoke<Ports>('list_ports');
-/** Either may be null: no keyboard, or the built-in sound instead of a MIDI output. */
-export const connectPorts = (input: string | null, output: string | null) => invoke<void>('connect', { input, output });
+/**
+ * Either may be null: no keyboard, or the built-in sound instead of a MIDI output. With the built-in
+ * sound, `silence` names the keyboard's own output so its local sound is turned off (and back on later).
+ */
+export const connectPorts = (input: string | null, output: string | null, silence: string | null = null) =>
+  invoke<void>('connect', { input, output, silence });
 export const disconnectPorts = () => invoke<void>('disconnect');
 export const panicNow = () => invoke<void>('panic');
 export const writeSetupFile = (path: string, contents: string) => invoke<void>('write_setup_file', { path, contents });
@@ -35,6 +39,9 @@ export const readMidiFile = async (path: string) => new Uint8Array(await invoke<
 /** Installed, and bytes of an unfinished download that the next download continues from. */
 export const builtinSoundfontStatus = () => invoke<{ installed: boolean; partial: number }>('builtin_soundfont_status');
 export const cancelSoundfontDownload = () => invoke<void>('cancel_soundfont_download');
+/** Windows' default speaker, where the built-in sound plays (null if unknown). */
+export const defaultAudioOutput = () => invoke<string | null>('default_audio_output');
+export const openSoundSettings = () => invoke<void>('open_sound_settings');
 export const downloadBuiltinSoundfont = () => invoke<void>('download_builtin_soundfont');
 /** The built-in SoundFont (no path) or one the player chose; arrives as raw bytes. */
 export const readSoundfont = (path: string | null) => invoke<ArrayBuffer>('read_soundfont', { path });

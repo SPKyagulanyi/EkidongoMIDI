@@ -41,6 +41,9 @@ struct Connection {
     input: Option<MidiInputConnection<()>>,
     thread: Option<JoinHandle<()>>,
     output_name: String,
+    /// With the built-in sound: the keyboard's own output, opened only to turn its local sound off
+    /// (and back on when closed), so the player hears the computer alone. Never sent app events.
+    keyboard: Option<(mpsc::Sender<Msg>, JoinHandle<()>)>,
 }
 
 impl Drop for Connection {
@@ -50,6 +53,10 @@ impl Drop for Connection {
         }
         if let Some(tx) = &self.tx {
             let _ = tx.send(Msg::Close);
+        }
+        if let Some((tx, thread)) = self.keyboard.take() {
+            let _ = tx.send(Msg::Close);
+            let _ = thread.join();
         }
         if let Some(t) = self.thread.take() {
             let _ = t.join();
@@ -91,37 +98,61 @@ fn list_ports() -> Result<Ports, String> {
     Ok(Ports { inputs, outputs })
 }
 
+/// Local Control on every channel. A keyboard playing two sounds at once (the FP-30X sends its keys
+/// on channels 1 and 6) keeps the second one sounding if only channel 1 is told.
+fn local_control(tx: &mpsc::Sender<Msg>, on: bool) {
+    for ch in 0..16u8 {
+        let _ = tx.send(Msg::Now(vec![0xB0 | ch, 122, if on { 127 } else { 0 }]));
+    }
+}
+
+/// Open a MIDI output with its own scheduler thread.
+fn open_output(name: &str) -> Result<(mpsc::Sender<Msg>, JoinHandle<()>), String> {
+    let mo = MidiOutput::new("EkidongoMIDI").map_err(|e| e.to_string())?;
+    let port = mo
+        .ports()
+        .into_iter()
+        .find(|p| mo.port_name(p).map(|n| n == name).unwrap_or(false))
+        .ok_or_else(|| format!("MIDI output \"{name}\" not found"))?;
+    let out = mo
+        .connect(&port, "ekidongo-out")
+        .map_err(|e| format!("Could not open \"{name}\" (is another app using it?): {e}"))?;
+    let (tx, rx) = mpsc::channel::<Msg>();
+    let thread = std::thread::Builder::new()
+        .name("midi-scheduler".into())
+        .spawn(move || scheduler::run(out, rx))
+        .map_err(|e| e.to_string())?;
+    Ok((tx, thread))
+}
+
 #[tauri::command]
 fn connect(
     app: AppHandle,
     state: State<'_, AppState>,
     input: Option<String>,
     output: Option<String>,
+    silence: Option<String>,
 ) -> Result<(), String> {
     let mut guard = state.conn.lock().map_err(|e| e.to_string())?;
     *guard = None; // closes any previous connection first
 
+    // Built-in sound with a keyboard that has its own sound: turn that off (Local Control off).
+    let keyboard = match (&output, &silence) {
+        (None, Some(name)) => {
+            let (tx, thread) = open_output(name)?;
+            local_control(&tx, false);
+            Some((tx, thread))
+        }
+        _ => None,
+    };
+
     let (tx, thread) = match &output {
         Some(output) => {
-            let mo = MidiOutput::new("EkidongoMIDI").map_err(|e| e.to_string())?;
-            let out_port = mo
-                .ports()
-                .into_iter()
-                .find(|p| mo.port_name(p).map(|n| &n == output).unwrap_or(false))
-                .ok_or_else(|| format!("MIDI output \"{output}\" not found"))?;
-            let out = mo
-                .connect(&out_port, "ekidongo-out")
-                .map_err(|e| format!("Could not open \"{output}\" (is another app using it?): {e}"))?;
-            let (tx, rx) = mpsc::channel::<Msg>();
-            let thread = std::thread::Builder::new()
-                .name("midi-scheduler".into())
-                .spawn(move || scheduler::run(out, rx))
-                .map_err(|e| e.to_string())?;
+            let (tx, thread) = open_output(output)?;
             // GM System On (unlocks the keyboard's drums and band sounds), then Local Control off:
             // the keys now sound through the app, so the right hand isn't doubled.
-            let thru_now = *state.thru.read().map_err(|e| e.to_string())?;
             let _ = tx.send(Msg::Now(vec![0xF0, 0x7E, 0x7F, 0x09, 0x01, 0xF7]));
-            let _ = tx.send(Msg::Now(vec![0xB0 | (thru_now.right_channel - 1), 122, 0]));
+            local_control(&tx, false);
             (Some(tx), Some(thread))
         }
         None => (None, None),
@@ -138,11 +169,16 @@ fn connect(
             let thru = state.thru.clone();
             let tx_in = tx.clone();
             let app_in = app.clone();
+            let mut seen = Duplicates::default();
             Some(
                 mi.connect(
                     &in_port,
                     "ekidongo-in",
-                    move |_stamp, msg, _| on_input(msg, &thru, tx_in.as_ref(), &app_in),
+                    move |_stamp, msg, _| {
+                        if !seen.is_copy(msg) {
+                            on_input(msg, &thru, tx_in.as_ref(), &app_in);
+                        }
+                    },
                     (),
                 )
                 .map_err(|e| format!("Could not open \"{input}\": {e}"))?,
@@ -151,8 +187,43 @@ fn connect(
         None => None,
     };
 
-    *guard = Some(Connection { tx, input: input_conn, thread, output_name: output.unwrap_or_default() });
+    *guard = Some(Connection { tx, input: input_conn, thread, output_name: output.unwrap_or_default(), keyboard });
     Ok(())
+}
+
+/// Some keyboards send every key twice, on two channels at once (the Roland FP-30X sends channels 1
+/// and 6). The copy would play each note twice and double the polyphony, so it is dropped: the same
+/// note, on or off, from another channel within a few milliseconds. Nobody plays that on purpose.
+struct Duplicates {
+    /// Per note-on / note-off and key: when it was last seen, and on which channel.
+    last: [(f64, u8); 256],
+}
+
+impl Default for Duplicates {
+    fn default() -> Self {
+        Duplicates { last: [(f64::NEG_INFINITY, 0); 256] }
+    }
+}
+
+impl Duplicates {
+    const WINDOW_MS: f64 = 5.0;
+
+    fn is_copy(&mut self, msg: &[u8]) -> bool {
+        let (Some(&status), Some(&note), Some(&vel)) = (msg.first(), msg.get(1), msg.get(2)) else { return false };
+        let kind = status & 0xF0;
+        if kind != 0x80 && kind != 0x90 {
+            return false;
+        }
+        let on = kind == 0x90 && vel > 0;
+        let slot = usize::from(on) * 128 + usize::from(note & 0x7F);
+        let (t, ch) = (scheduler::now_ms(), status & 0x0F);
+        let (last_t, last_ch) = self.last[slot];
+        if ch != last_ch && t - last_t < Self::WINDOW_MS {
+            return true;
+        }
+        self.last[slot] = (t, ch);
+        false
+    }
 }
 
 fn on_input(msg: &[u8], thru: &RwLock<Thru>, tx: Option<&mpsc::Sender<Msg>>, app: &AppHandle) {
@@ -510,6 +581,38 @@ fn read_soundfont(app: AppHandle, path: Option<String>) -> Result<tauri::ipc::Re
     Ok(tauri::ipc::Response::new(std::fs::read(p).map_err(|e| e.to_string())?))
 }
 
+// ---------- Built-in sound: which speaker Windows plays it through ----------
+
+/// The name of Windows' default speaker (the built-in sound plays there), e.g.
+/// "Line (2- Roland Digital Piano)". None if it can't be read.
+#[tauri::command]
+fn default_audio_output() -> Option<String> {
+    #[cfg(windows)]
+    unsafe {
+        use windows::Win32::Devices::FunctionDiscovery::PKEY_Device_FriendlyName;
+        use windows::Win32::Media::Audio::{eConsole, eRender, IMMDeviceEnumerator, MMDeviceEnumerator};
+        use windows::Win32::System::Com::{CoCreateInstance, CoInitializeEx, CLSCTX_ALL, COINIT_MULTITHREADED, STGM_READ};
+        let _ = CoInitializeEx(None, COINIT_MULTITHREADED);
+        let devices: IMMDeviceEnumerator = CoCreateInstance(&MMDeviceEnumerator, None, CLSCTX_ALL).ok()?;
+        let speaker = devices.GetDefaultAudioEndpoint(eRender, eConsole).ok()?;
+        let props = speaker.OpenPropertyStore(STGM_READ).ok()?;
+        let name = props.GetValue(&PKEY_Device_FriendlyName).ok()?.to_string();
+        if name.is_empty() { None } else { Some(name) }
+    }
+    #[cfg(not(windows))]
+    None
+}
+
+/// Open Windows' sound settings, where the player picks the speaker (for example the piano's).
+#[tauri::command]
+fn open_sound_settings() -> Result<(), String> {
+    #[cfg(windows)]
+    {
+        std::process::Command::new("explorer.exe").arg("ms-settings:sound").spawn().map_err(|e| e.to_string())?;
+    }
+    Ok(())
+}
+
 /// Crash and error reporting for the Rust side (panics in any thread, including the MIDI
 /// scheduler). Off when the build has no DSN. No personal data is sent.
 fn init_error_reporting() -> Option<sentry::ClientInitGuard> {
@@ -549,7 +652,9 @@ pub fn run() {
             builtin_soundfont_status,
             cancel_soundfont_download,
             download_builtin_soundfont,
-            read_soundfont
+            read_soundfont,
+            default_audio_output,
+            open_sound_settings
         ])
         .build(tauri::generate_context!())
         .expect("error while building EkidongoMIDI");
@@ -561,4 +666,29 @@ pub fn run() {
             }
         }
     });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::Duplicates;
+
+    #[test]
+    fn drops_the_same_key_sent_again_on_another_channel() {
+        let mut d = Duplicates::default();
+        assert!(!d.is_copy(&[0x90, 62, 82])); // channel 1
+        assert!(d.is_copy(&[0x95, 62, 82])); // the FP-30X's copy on channel 6
+        assert!(!d.is_copy(&[0x80, 62, 64])); // note-off on channel 1
+        assert!(d.is_copy(&[0x85, 62, 64])); // and its copy
+    }
+
+    #[test]
+    fn keeps_real_playing() {
+        let mut d = Duplicates::default();
+        assert!(!d.is_copy(&[0x90, 60, 90]));
+        assert!(!d.is_copy(&[0x90, 64, 90])); // another key at the same moment (a chord)
+        assert!(!d.is_copy(&[0x90, 60, 90])); // same channel again: a real repeat
+        assert!(!d.is_copy(&[0xB0, 64, 127])); // pedals are never touched
+        std::thread::sleep(std::time::Duration::from_millis(8));
+        assert!(!d.is_copy(&[0x95, 60, 90])); // another channel, but later: a real note
+    }
 }
