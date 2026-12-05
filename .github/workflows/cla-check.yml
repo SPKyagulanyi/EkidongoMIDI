@@ -1,0 +1,38 @@
+name: CLA check
+
+# Step 2 of the contributor licence agreement check (see cla.yml). Runs from the default branch,
+# never code from a pull request; the only thing taken from the pull request's run is its number,
+# which must be a plain number.
+
+on:
+  workflow_run:
+    workflows: [CLA]
+    types: [completed]
+
+permissions: {}
+
+jobs:
+  check:
+    if: github.event.workflow_run.event == 'pull_request' && github.event.workflow_run.conclusion == 'success'
+    runs-on: ubuntu-latest
+    permissions:
+      actions: read
+      contents: write
+      pull-requests: write
+      statuses: write
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          sparse-checkout: .github
+      - uses: actions/download-artifact@v8
+        with:
+          name: pr-number
+          run-id: ${{ github.event.workflow_run.id }}
+          github-token: ${{ github.token }}
+      - uses: actions/github-script@v9
+        with:
+          script: |
+            const text = require('fs').readFileSync('pr-number', 'utf8').trim();
+            if (!/^\d{1,7}$/.test(text)) throw new Error(`Unexpected pull request number: ${text}`);
+            const checkCla = require('./.github/cla.cjs');
+            await checkCla({ github, context, core, number: Number(text) });
