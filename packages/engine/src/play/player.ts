@@ -8,7 +8,7 @@
  */
 import { makeChord, type Chord } from '../chords.ts';
 import { barTicks, type NoteEvent, type Part, type SectionId, type Style } from '../style/schema.ts';
-import { Arrangement, type ArrangementSnapshot } from './arrangement.ts';
+import { Arrangement, type ArrangementSnapshot, type MainId } from './arrangement.ts';
 import { DEFAULT_SECTION_LEVELS, MIX_CC, NEUTRAL_TONE, sectionGroup, UNITY_LEVEL, type SectionGroup } from './mix.ts';
 import { repitchNote, type SourceChord } from './repitch.ts';
 
@@ -41,6 +41,8 @@ export class StylePlayer {
   private tempo: number;
   private running = false;
   private barStart = 0;
+  /** A Fill or Break waits to start at this tick of the current bar (a beat), or null. */
+  private switchTick: number | null = null;
   private renderedUntil = 0;
   private sounding: Sounding[] = [];
   private immediate: MidiEvent[] = [];
@@ -177,8 +179,30 @@ export class StylePlayer {
   start(now: number, intro?: 'intro1' | 'intro2' | 'intro3'): void {
     if (this.running) return;
     this.arrangement.start(intro);
+    this.switchTick = null;
     this.running = true;
     this.barStart = now;
+    this.renderedUntil = now;
+  }
+
+  /** How far through the current bar playback is, 0 to <1 (0 when stopped). */
+  barFraction(now: number): number {
+    if (!this.running) return 0;
+    const f = (now - this.barStart) / this.ms(this.barLen);
+    return Math.max(0, Math.min(0.999999, f));
+  }
+
+  /**
+   * Take over from another style mid-bar: start on `main` (or the nearest one), at the same point of
+   * the bar, so the groove carries on. Notes before `now` in this bar are skipped.
+   */
+  continueAt(now: number, barFraction: number, main: MainId): void {
+    if (this.running) return;
+    this.arrangement.requestMain(main);
+    this.arrangement.start();
+    this.switchTick = null;
+    this.running = true;
+    this.barStart = now - barFraction * this.ms(this.barLen);
     this.renderedUntil = now;
   }
 
@@ -193,10 +217,31 @@ export class StylePlayer {
     return out;
   }
 
+  private get beatsPerBar(): number {
+    const [num, den] = this.style.timeSignature;
+    return den === 8 && num % 3 === 0 ? num / 3 : num;
+  }
+
+  /**
+   * A Fill or Break was asked for: start it on the next beat that has not been sent yet, instead of
+   * waiting for the bar line. Pressed in the last beat, it waits for the bar line and plays in full.
+   */
+  switchSoon(now: number): void {
+    if (!this.running) return;
+    const beat = this.barLen / this.beatsPerBar;
+    const from = Math.max(now, this.renderedUntil) - this.barStart;
+    const tick = Math.ceil(this.ticksOf(from) / beat - 1e-6) * beat;
+    this.switchTick = tick > 0 && tick < this.barLen ? tick : null;
+  }
+
+  /** Ms to ticks at the current tempo. */
+  private ticksOf(ms: number): number {
+    return ms / this.ms(1);
+  }
+
   /** Position for the UI: bar start time and beat within the bar. */
   position(now: number): { beat: number; beatsPerBar: number; snapshot: ArrangementSnapshot } {
-    const [num, den] = this.style.timeSignature;
-    const beatsPerBar = den === 8 && num % 3 === 0 ? num / 3 : num;
+    const beatsPerBar = this.beatsPerBar;
     const beatMs = this.ms(this.barLen) / beatsPerBar;
     const beat = this.running ? Math.max(0, Math.floor((now - this.barStart) / beatMs)) % beatsPerBar : -1;
     return { beat, beatsPerBar, snapshot: this.arrangement.snapshot() };
@@ -213,6 +258,17 @@ export class StylePlayer {
     while (this.running) {
       const barEnd = this.barStart + this.ms(this.barLen);
       const to = Math.min(horizon, barEnd);
+      if (this.switchTick !== null) {
+        const at = this.barStart + this.ms(this.switchTick);
+        if (at <= to) {
+          if (at > this.renderedUntil) {
+            this.renderBar(this.renderedUntil, at, out);
+            this.renderedUntil = at;
+          }
+          this.switchTick = null;
+          this.arrangement.switchNow();
+        }
+      }
       if (to > this.renderedUntil) {
         this.renderBar(this.renderedUntil, to, out);
         this.renderedUntil = to;
@@ -220,6 +276,7 @@ export class StylePlayer {
       if (horizon < barEnd) break;
       const next = this.arrangement.nextBar((s) => this.style.sections[s]?.bars ?? 1);
       this.barStart = barEnd;
+      this.switchTick = null;
       if (!next) this.running = false;
     }
     this.flushOffs(horizon, out);

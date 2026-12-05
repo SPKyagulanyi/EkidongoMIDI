@@ -275,3 +275,98 @@ describe('ACMP', () => {
     expect(e.status(6100).accompaniment).toBe(true);
   });
 });
+
+describe('fills start on the next beat', () => {
+  const withFills = compileGridStyle({
+    name: 'Fill Test',
+    tempo: 120,
+    tracks: { bass: { type: 'bass', channel: 2, program: 33 } },
+    sections: {
+      main_a: { drums: { kick: 'X...X...X...X...' }, bass: '1---------------' },
+      main_b: { drums: { kick: 'X.X.X.X.X.X.X.X.' }, bass: '1---------------' },
+      fill: { drums: { snare: '....x.x.xxxxXXXX' } },
+    },
+  });
+  const setup = () => {
+    const e = new ArrangerEngine(withFills, { syncStart: false });
+    e.command({ type: 'start' }, 0);
+    const s = e.status(0);
+    const beatMs = 60000 / s.tempo * s.quartersPerBeat;
+    return { e, beatMs, barMs: beatMs * s.beatsPerBar };
+  };
+
+  it('a fill pressed mid-bar starts on the next beat and the Main returns at the bar line', () => {
+    const { e, beatMs, barMs } = setup();
+    e.tick(beatMs * 1.3);
+    e.command({ type: 'fill' }, beatMs * 1.3);
+    e.tick(beatMs * 1.9);
+    expect(e.status(beatMs * 1.9).section).toBe('mainA'); // not yet: still beat 2
+    e.tick(beatMs * 2.1);
+    expect(e.status(beatMs * 2.1).section).toBe('fillA'); // beat 3, same bar
+    e.tick(barMs + 10);
+    expect(e.status(barMs + 10).section).toBe('mainA');
+  });
+
+  it('pressed in the last beat, the fill waits for the bar line and plays in full', () => {
+    const { e, beatMs, barMs } = setup();
+    const late = barMs - beatMs * 0.5;
+    e.tick(late);
+    e.command({ type: 'fill' }, late);
+    e.tick(barMs - 60); // the engine renders 40 ms ahead
+    expect(e.status(barMs - 60).section).toBe('mainA');
+    e.tick(barMs + 10);
+    expect(e.status(barMs + 10).section).toBe('fillA');
+  });
+
+  it('a Main pressed mid-bar plays its fill from the next beat, then switches at the bar line', () => {
+    const { e, beatMs, barMs } = setup();
+    e.tick(beatMs * 0.5);
+    e.command({ type: 'main', id: 'mainB' }, beatMs * 0.5);
+    e.tick(beatMs * 1.1);
+    expect(e.status(beatMs * 1.1).section).toMatch(/^fill/);
+    e.tick(barMs + 10);
+    expect(e.status(barMs + 10).section).toBe('mainB');
+  });
+});
+
+describe('changing style while playing', () => {
+  const other = compileGridStyle({
+    name: 'Other',
+    tempo: 120,
+    tracks: { bass: { type: 'bass', channel: 2, program: 33 } },
+    sections: {
+      main_a: { drums: { chh: 'xxxxxxxxxxxxxxxx' }, bass: '1---------------' },
+      main_b: { drums: { chh: 'x.x.x.x.x.x.x.x.' }, bass: '1---------------' },
+    },
+  });
+
+  it('the band carries straight on with the new style, on the same Main and the same beat', () => {
+    const e = new ArrangerEngine(style, { syncStart: false });
+    e.command({ type: 'start' }, 0);
+    e.tick(700);
+    e.loadStyle(other, 700, { keepPlaying: true });
+    expect(e.status(700).running).toBe(true);
+    expect(e.status(700).styleId).toBe(other.id);
+    // The new style's notes come on the old grid: at 120 BPM a sixteenth is 125 ms, so the next hat is at 750.
+    const evs = e.tick(800).filter((x) => (x.data[0]! & 0xf0) === 0x90 && x.data[2]! > 0 && (x.data[0]! & 0x0f) === 9);
+    expect(evs[0]?.t).toBeCloseTo(750, 0);
+  });
+
+  it('keeps Main B when the new style has one', () => {
+    const e = new ArrangerEngine(other, { syncStart: false });
+    e.command({ type: 'main', id: 'mainB' }, 0);
+    e.command({ type: 'start' }, 0);
+    e.tick(300);
+    e.loadStyle(other, 300, { keepPlaying: true });
+    expect(e.status(300).section).toBe('mainB');
+  });
+
+  it('stays stopped when stopped, and stops without keepPlaying', () => {
+    const e = new ArrangerEngine(style, { syncStart: false });
+    e.loadStyle(other, 0, { keepPlaying: true });
+    expect(e.status(0).running).toBe(false);
+    e.command({ type: 'start' }, 0);
+    e.loadStyle(style, 100);
+    expect(e.status(100).running).toBe(false);
+  });
+});

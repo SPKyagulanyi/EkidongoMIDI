@@ -1,7 +1,8 @@
 /**
  * The section state machine: which section plays in each bar, like an arranger keyboard's panel.
  *
- * - Changes are queued and happen at the next bar line.
+ * - Changes are queued and happen at the next bar line, except a Fill or Break pressed during a Main:
+ *   the player starts it on the next beat (switchNow), from that beat of the fill, as on Yamaha keyboards.
  * - Pressing another Main while playing queues its fill, then the Main.
  * - Fills, intros and breaks play to their end, then return to the current Main.
  * - An ending plays to its end, then playback stops.
@@ -84,6 +85,20 @@ export class Arrangement {
     this.queue = [];
     this.section = this.lastMain;
     this.barInSection = 0;
+  }
+
+  /**
+   * Start a queued Fill or Break now, mid-bar (the player calls this on a beat). Only from a Main; a
+   * Main without a fill, an intro or an ending still waits for the bar line. Returns true if it switched.
+   */
+  switchNow(): boolean {
+    const head = this.queue[0];
+    if (!this.running || this.loop || !head || !isMain(this.section)) return false;
+    if (!head.startsWith('fill') && head !== 'break') return false;
+    this.queue.shift();
+    this.section = head;
+    this.barInSection = 0;
+    return true;
   }
 
   requestMain(id: MainId): void {

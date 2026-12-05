@@ -307,9 +307,16 @@ export class ArrangerEngine {
     this.fade = null;
   }
 
-  /** Switch style. Stops playback first; keeps the current chord. */
-  loadStyle(style: Style, now: number): void {
+  /**
+   * Switch style, keeping the current chord. Stops playback, unless `keepPlaying`: then a playing band
+   * carries straight on with the new style, at the same point of the bar and on the same Main (an
+   * arranger keyboard does this). A fade-out in progress still stops.
+   */
+  loadStyle(style: Style, now: number, opts: { keepPlaying?: boolean } = {}): void {
     const chord = this.player.currentChord;
+    const carryOn = opts.keepPlaying === true && this.player.isRunning && this.fade?.dir !== 'out';
+    const frac = this.player.barFraction(now);
+    const main = this.player.arrangement.snapshot().lastMain;
     this.stopNow(now);
     this.player = new StylePlayer(style);
     this.partVolumes = new Map();
@@ -325,6 +332,7 @@ export class ArrangerEngine {
     this.player.setChord(chord, now);
     this.pending.push(...this.player.setupEvents(now), ...this.expression(now, 127));
     this.applyMutes(now); // manual bass and a resting chord carry over to the new style
+    if (carryOn) this.player.continueAt(now, frac, main);
   }
 
   /** Handle one MIDI message from the keyboard. Returns events to send now (pass-through). */
@@ -398,9 +406,10 @@ export class ArrangerEngine {
         if (p.isRunning) this.stopNow(now);
         else p.start(now);
         break;
-      case 'main': a.requestMain(cmd.id); break;
-      case 'fill': a.requestFill(); break;
-      case 'break': a.requestBreak(); break;
+      // A fill (also the one before a new Main) or break starts on the next beat, not the next bar.
+      case 'main': a.requestMain(cmd.id); p.switchSoon(now); break;
+      case 'fill': a.requestFill(); p.switchSoon(now); break;
+      case 'break': a.requestBreak(); p.switchSoon(now); break;
       case 'intro':
         if (p.isRunning) a.requestIntro(cmd.n);
         else p.start(now, `intro${cmd.n}`);

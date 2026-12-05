@@ -54,6 +54,7 @@ h1 { margin: 0; font-size: 28px; }
 .chord { flex: 1 1 260px; max-width: 380px; } .now { flex: 999 1 320px; }
 .label { font-size: 13px; color: var(--muted); text-transform: uppercase; letter-spacing: 0.08em; }
 .big { font-size: clamp(56px, 7vw, 88px); font-weight: 800; line-height: 1; }
+#chord { white-space: nowrap; overflow: hidden; height: clamp(56px, 7vw, 88px); display: flex; align-items: center; }
 .big2 { font-size: clamp(36px, 4.5vw, 52px); font-weight: 800; line-height: 1; }
 
 /* Section buttons */
@@ -298,6 +299,7 @@ button.mini kbd { margin-left: 6px; }
 .page:has(#qwertyBody:not([hidden]), #chordPad:not([hidden])) .transport button { height: 56px; }
 .page:has(#qwertyBody:not([hidden]), #chordPad:not([hidden])) .card { padding: 10px 16px; gap: 4px; }
 .page:has(#qwertyBody:not([hidden]), #chordPad:not([hidden])) .big { font-size: 48px; }
+.page:has(#qwertyBody:not([hidden]), #chordPad:not([hidden])) #chord { height: 48px; }
 .page:has(#qwertyBody:not([hidden]), #chordPad:not([hidden])) .big2 { font-size: 34px; }
 .page:has(#qwertyBody:not([hidden]), #chordPad:not([hidden])) .piano { height: 54px; }
 .page:has(#qwertyBody:not([hidden]), #chordPad:not([hidden])) .style-btn { min-height: 52px; }

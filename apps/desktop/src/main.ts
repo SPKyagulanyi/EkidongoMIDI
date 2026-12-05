@@ -707,7 +707,8 @@ function selectStyle(i: number) {
   if (!engine || !style) return;
   styleIndex = i;
   const tempo = status()?.tempo;
-  engine.loadStyle(style, rustNow());
+  // A playing band carries straight on with the new style.
+  engine.loadStyle(style, rustNow(), { keepPlaying: true });
   if (tempoLock && tempo) command({ type: 'tempo', bpm: tempo });
   applyStyleVolume(style.id);
   localStorage.setItem(SAVED_STYLE, style.id);
@@ -1080,6 +1081,25 @@ const voiceSearch = $<HTMLInputElement>('voiceSearch');
 voiceSearch.addEventListener('input', () => renderVoices());
 voiceSearch.addEventListener('keydown', (e) => e.stopPropagation()); // typing never triggers shortcuts
 
+/**
+ * The chord name in its card: long names (F#mMaj7/C#, C#7sus4/G#) shrink to fit instead of spilling
+ * out. Measured only when the name or the card's size changes.
+ */
+const chordEl = $('chord');
+let chordFit = { text: '', width: -1, height: -1 };
+function fitChord(text: string) {
+  const width = chordEl.clientWidth;
+  const height = chordEl.clientHeight; // changes with the compact layout (computer keys shown)
+  if (text === chordFit.text && width === chordFit.width && height === chordFit.height) return;
+  chordFit = { text, width, height };
+  chordEl.textContent = text;
+  chordEl.style.fontSize = '';
+  const need = chordEl.scrollWidth;
+  if (need > width && width > 0) {
+    chordEl.style.fontSize = `${Math.floor(parseFloat(getComputedStyle(chordEl).fontSize) * (width / need) * 0.98)}px`;
+  }
+}
+
 function renderVoices() {
   const current = engine?.settings.voices[voiceSlot].program ?? 0;
   const fav = favoriteVoices();
@@ -1425,7 +1445,7 @@ function sectionIdOf(b: HTMLButtonElement): string {
 function render() {
   const s = !$('perform').hidden ? status() : null;
   if (s && engine) {
-    $('chord').textContent = s.chord;
+    fitChord(s.chord);
     $('chordPad').hidden = !noKeyboard;
     const help = computerKeys.on ? KEYS_HELP_PLAYING : KEYS_HELP;
     if ($('keysHelp').textContent !== help) $('keysHelp').textContent = help;
