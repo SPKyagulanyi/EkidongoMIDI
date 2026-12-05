@@ -255,3 +255,14 @@ button.record { background: #d1242f; border-color: #d1242f; color: #fff; font-we
 button.record.recording { background: #fff; color: #d1242f; }
 .rec-status { margin: 0; font-size: 20px; font-weight: 700; min-height: 1.4em; }
 details summary { cursor: pointer; color: var(--muted); }
+
+/* Chord pad: chords from the screen when no keyboard is connected */
+.chord-pad { display: flex; flex-wrap: wrap; align-items: center; gap: 10px 14px; padding: 8px; background: var(--surface); border: 1px solid var(--line); border-radius: 14px; }
+.chord-roots { flex: 1 1 520px; display: grid; grid-template-columns: repeat(12, minmax(0, 1fr)); gap: 6px; }
+.chord-roots button { min-height: 52px; padding: 0; font-size: 18px; font-weight: 700; }
+@media (max-width: 900px) { .chord-roots { grid-template-columns: repeat(6, minmax(0, 1fr)); } }
+
+/* Built-in sound panel */
+.sf-status { margin: 0; }
+.progress { height: 8px; overflow: hidden; background: var(--bg); border: 1px solid var(--line); border-radius: 4px; }
+.progress-bar { height: 100%; background: var(--accent); transform: scaleX(0); transform-origin: left; transition: transform 0.2s ease-out; }

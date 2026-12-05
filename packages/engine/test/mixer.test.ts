@@ -143,3 +143,22 @@ describe('master', () => {
     expect(e.tick(60).map((x) => x.data)).toEqual([masterVolumeSysex(90), ...reverbTypeSysex(3)]);
   });
 });
+
+describe('resend setup', () => {
+  it('sends programs, mixer changes, voices and master again for a sound source that starts empty', () => {
+    const e = playing();
+    e.command({ type: 'partVolume', part: 'bass', volume: 55 }, 0);
+    e.command({ type: 'partMix', part: 'bass', mix: { brightness: 99 } }, 0);
+    e.command({ type: 'voice', slot: 'right', program: 65 }, 0);
+    e.command({ type: 'master', volume: 80 }, 0);
+    e.tick(10);
+    e.resendSetup(20);
+    const evs = e.tick(30);
+    const bass = e.status(30).parts.find((p) => p.id === 'bass')!.channel;
+    const onBass = (n: number) => cc(evs, n).filter((x) => chOf(x) === bass).map((x) => x.data[2]);
+    expect(onBass(7).at(-1)).toBe(55); // the change comes after the style's own value
+    expect(onBass(74).at(-1)).toBe(99);
+    expect(evs.some((x) => x.data[0] === 0xc0 && x.data[1] === 65)).toBe(true);
+    expect(evs.some((x) => x.data.join() === masterVolumeSysex(80).join())).toBe(true);
+  });
+});

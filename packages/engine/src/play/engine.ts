@@ -220,6 +220,23 @@ export class ArrangerEngine {
     return out;
   }
 
+  /**
+   * Send the whole setup again: style sounds and mixer, your voices, master settings. For a sound
+   * source that starts empty (the built-in sound after loading a SoundFont, a keyboard switched off).
+   */
+  resendSetup(now: number): void {
+    const parts = this.player.style.parts;
+    this.pending.push(...this.player.setupEvents(now), ...this.expression(now, 127));
+    for (const p of parts) {
+      const v = this.partVolumes.get(p.id);
+      if (v !== undefined) this.pending.push({ t: now, data: [0xb0 | (p.channel - 1), 7, v] });
+      const mix = this.partMix.get(p.id);
+      if (mix) this.pending.push(...this.mixEvents(p.channel - 1, mix, now));
+    }
+    for (const slot of ['right', 'layer', 'left'] as const) this.pending.push(...this.voiceEvents(slot, now));
+    this.pending.push(...this.masterEvents(now, this.master));
+  }
+
   /** Send every whole-keyboard setting again (after reconnecting, or a keyboard that was switched off). */
   resendMaster(now: number): void {
     this.pending.push(...this.masterEvents(now, this.master));

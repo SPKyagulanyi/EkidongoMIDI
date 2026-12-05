@@ -1,9 +1,14 @@
 import {
-  ArrangerEngine, GM_GROUPS, gmName, noteName,
+  ArrangerEngine, GM_GROUPS, gmName, makeChord, noteName,
   type ChordMode, type EngineCommand, type EngineStatus, type MainId, type MasterSettings, type Style, type VoiceSlot,
 } from '@ekidongo/engine';
 import { open as openDialog, save as saveDialog } from '@tauri-apps/plugin-dialog';
-import { connectPorts, disconnectPorts, listPorts, listUserStyles, panicNow, pushThru, readMidiFile, readSetupFile, runEngine, rustNow, saveUserStyle, send, syncClock, writeSetupFile } from './bridge.ts';
+import { listen } from '@tauri-apps/api/event';
+import {
+  builtinSoundfontInstalled, connectPorts, disconnectPorts, downloadBuiltinSoundfont, listPorts, listUserStyles, panicNow, pushThru,
+  readMidiFile, readSetupFile, readSoundfont, runEngine, rustNow, saveUserStyle, send, setSound, syncClock, writeSetupFile,
+} from './bridge.ts';
+import { BuiltinSound } from './sound.ts';
 import { createMixer } from './mixer.ts';
 import { createRecorder } from './recorder.ts';
 import { appVersion, initObservability, reportError } from './observability.ts';
@@ -33,6 +38,12 @@ initObservability();
 const SAVED_PORTS = 'ekidongo.ports';
 const SAVED_STYLE = 'ekidongo.style';
 const SAVED_SETTINGS = 'ekidongo.settings';
+/** Path of the player's own SoundFont; absent = the built-in MuseScore General. */
+const SAVED_SOUNDFONT = 'ekidongo.soundfont';
+/** Choices in the device lists that aren't MIDI ports. */
+const NO_KEYBOARD = '\u0000none';
+const BUILTIN = '\u0000builtin';
+const BUILTIN_LABEL = 'Built-in sound';
 const CATEGORY_ORDER = ['My styles', 'Yamaha (yours)', 'African', 'East African', 'Church', 'Caribbean', 'Latin', 'Pop & RnB', 'Ballroom & March'];
 const MODE_NAMES: Record<ChordMode, string> = { fingered: 'Fingered', multi: 'Multi Finger', single: 'Single Finger' };
 
@@ -81,6 +92,7 @@ $('recordBtn').addEventListener('click', () => {
 $('listsBtn').addEventListener('click', () => showPage('lists'));
 $('settingsBtn').addEventListener('click', () => {
   void refreshPorts();
+  void refreshSoundPanel();
   syncSettingsForm();
   showPage('settings');
 });
@@ -92,14 +104,20 @@ async function refreshPorts(): Promise<{ inputs: string[]; outputs: string[] }> 
   try {
     const ports = await listPorts();
     const saved = savedPorts();
-    fill($('inPort'), ports.inputs, saved?.input);
-    fill($('outPort'), ports.outputs, saved?.output);
+    fill($('inPort'), ports.inputs, saved?.input, [NO_KEYBOARD, 'No keyboard: play chords on the screen'], 'end');
+    fill($('outPort'), ports.outputs, saved?.output, [BUILTIN, `${BUILTIN_LABEL} (this computer)`], ports.outputs.length ? 'end' : 'start');
     msg.className = 'msg';
-    msg.textContent = ports.outputs.length ? (connectedPort ? `Connected to ${connectedPort}.` : '') : 'No MIDI devices found. Is the keyboard on and plugged in?';
+    msg.textContent = ports.outputs.length || ports.inputs.length
+      ? (connectedPort ? `Connected to ${connectedPort}.` : '')
+      : 'No MIDI devices found. You can still play: choose "No keyboard" and "Built-in sound", then Connect.';
     if (connectedPort) msg.className = 'msg ok';
     return ports;
   } catch (e) {
     reportError(e, { step: 'list-ports' });
+    // Built-in sound and the chord pad still work without any MIDI device.
+    const saved = savedPorts();
+    fill($('inPort'), [], saved?.input, [NO_KEYBOARD, 'No keyboard: play chords on the screen'], 'end');
+    fill($('outPort'), [], saved?.output, [BUILTIN, `${BUILTIN_LABEL} (this computer)`], 'start');
     msg.textContent = `Could not list MIDI devices: ${String(e)}`;
     return { inputs: [], outputs: [] };
   }
@@ -113,25 +131,76 @@ function savedPorts(): { input: string; output: string } | null {
   }
 }
 
-function fill(sel: HTMLSelectElement, names: string[], preferred?: string) {
+/** Fill a device list; `extra` is the non-port choice, put first when there are no ports. */
+function fill(sel: HTMLSelectElement, names: string[], preferred: string | undefined, extra: [string, string], where: 'start' | 'end') {
   sel.innerHTML = '';
-  for (const n of names) sel.add(new Option(n, n, false, preferred ? n === preferred : /roland|piano|keyboard/i.test(n)));
+  const opts = names.map((n) => new Option(n, n));
+  const x = new Option(extra[1], extra[0]);
+  for (const o of where === 'start' ? [x, ...opts] : [...opts, x]) sel.add(o);
+  const pick = [...sel.options].find((o) => o.value === preferred) ?? opts.find((o) => /roland|piano|keyboard/i.test(o.value)) ?? sel.options[0];
+  if (pick) pick.selected = true;
 }
+
+// ---------- Built-in sound ----------
+
+let sound: BuiltinSound | null = null;
+let noKeyboard = false;
+
+const fileName = (path: string) => path.split(/[\\/]/).pop() ?? path;
+
+/** Start the built-in sound with the chosen SoundFont (throws a readable message if it isn't there). */
+async function startSound(): Promise<void> {
+  if (sound) return;
+  const custom = localStorage.getItem(SAVED_SOUNDFONT);
+  if (!custom && !(await builtinSoundfontInstalled())) {
+    throw new Error('The built-in sounds are not downloaded yet: press "Download the sounds" in Settings, then Connect.');
+  }
+  const bytes = await readSoundfont(custom);
+  sound = await BuiltinSound.create(bytes, custom ? fileName(custom) : 'MuseScore General');
+  setSound(sound);
+}
+
+async function stopSound(): Promise<void> {
+  if (!sound) return;
+  const s = sound;
+  sound = null;
+  setSound(null);
+  await s.close();
+}
+
+/** Swap SoundFonts while playing: a new synth starts empty, so the whole setup is sent again. */
+async function reloadSound(): Promise<void> {
+  if (!sound) return;
+  await stopSound();
+  await startSound();
+  engine?.resendSetup(rustNow());
+}
+
+// Browsers start audio only after a click or key press; any one will do.
+const wake = () => sound?.resume();
+document.addEventListener('pointerdown', wake, true);
+document.addEventListener('keydown', wake, true);
 
 async function connect(input: string, output: string) {
   const msg = $('connectMsg');
   msg.className = 'msg';
   msg.textContent = 'Connecting…';
   try {
-    await connectPorts(input, output);
+    const builtin = output === BUILTIN;
+    if (builtin) await startSound();
+    else await stopSound();
+    sound?.resume();
+    await connectPorts(input === NO_KEYBOARD ? null : input, builtin ? null : output);
     const { rttMs } = await syncClock();
     console.info(`[clock] synced, round trip ${rttMs.toFixed(2)} ms`);
     localStorage.setItem(SAVED_PORTS, JSON.stringify({ input, output }));
-    connectedPort = output;
+    connectedPort = builtin ? BUILTIN_LABEL : output;
+    noKeyboard = input === NO_KEYBOARD;
     msg.className = 'msg ok';
-    msg.textContent = `Connected to ${output}.`;
+    msg.textContent = `Connected to ${connectedPort}.`;
     await startEngine();
-    if (!hasUpdate()) $('portName').textContent = output;
+    if (!hasUpdate()) $('portName').textContent = connectedPort;
+    void refreshSoundPanel();
     showPage('perform');
   } catch (e) {
     reportError(e, { step: 'connect' });
@@ -143,7 +212,7 @@ $('refresh').addEventListener('click', () => void refreshPorts());
 $('connectBtn').addEventListener('click', () => {
   const input = $<HTMLSelectElement>('inPort').value;
   const output = $<HTMLSelectElement>('outPort').value;
-  if (!input || !output) return void ($('connectMsg').textContent = 'Choose the keyboard for both.');
+  if (!input || !output) return void ($('connectMsg').textContent = 'Choose a keyboard (or "No keyboard") and a sound.');
   void connect(input, output);
 });
 
@@ -307,7 +376,8 @@ async function startEngine() {
   if (!engine) {
     const s = savedSettings();
     engine = new ArrangerEngine(style, {
-      thruInEngine: false,
+      // With the built-in sound the engine plays the right hand too; otherwise Rust passes it through.
+      thruInEngine: sound !== null,
       ...(s.chordMode && { chordMode: s.chordMode }),
       ...(s.splitPoint && { splitPoint: s.splitPoint }),
       ...(s.fadeMs && { fadeMs: s.fadeMs }),
@@ -317,7 +387,8 @@ async function startEngine() {
     if (s.master) command({ type: 'master', volume: s.master.volume, reverbType: s.master.reverbType, chorusType: s.master.chorusType });
   } else {
     send(engine.panic(rustNow())); // reconnecting: start clean
-    engine.resendMaster(rustNow());
+    command({ type: 'config', config: { thruInEngine: sound !== null } });
+    engine.resendSetup(rustNow()); // the sound source may be new, or was switched off
   }
   await pushThru(engine.settings);
   if (!engineRunning) {
@@ -508,8 +579,120 @@ $('resetBtn').addEventListener('click', resetSound);
 function resetSound() {
   if (!engine) return;
   send(engine.panic(rustNow()));
+  sound?.panic();
   void panicNow();
 }
+
+// ---------- Chord pad (no keyboard) ----------
+
+const CHORD_ROOTS = ['C', 'D♭', 'D', 'E♭', 'E', 'F', 'F♯', 'G', 'A♭', 'A', 'B♭', 'B'];
+const CHORD_KINDS: [string, string][] = [['', 'Major'], ['m', 'Minor'], ['7', '7'], ['m7', 'm7'], ['sus4', 'sus4']];
+let chordKind = '';
+let padRoot: number | null = null;
+function renderChordPad() {
+  $('chordKinds').replaceChildren(...CHORD_KINDS.map(([q, label]) => {
+    const b = el('button', { textContent: label });
+    b.setAttribute('aria-pressed', String(q === chordKind));
+    b.addEventListener('click', () => {
+      chordKind = q;
+      if (padRoot !== null) command({ type: 'chord', chord: makeChord(padRoot, chordKind) });
+      renderChordPad();
+    });
+    return b;
+  }));
+  $('chordRoots').replaceChildren(...CHORD_ROOTS.map((name, root) => {
+    const b = el('button', { textContent: name, className: root === padRoot ? 'active' : '' });
+    b.setAttribute('aria-label', `${name} ${CHORD_KINDS.find(([q]) => q === chordKind)?.[1] ?? ''} chord`);
+    b.addEventListener('click', () => {
+      padRoot = root;
+      command({ type: 'chord', chord: makeChord(root, chordKind) });
+      renderChordPad();
+    });
+    return b;
+  }));
+}
+renderChordPad();
+
+// ---------- Settings: built-in sound panel ----------
+
+async function refreshSoundPanel() {
+  const custom = localStorage.getItem(SAVED_SOUNDFONT);
+  let installed = false;
+  try { installed = await builtinSoundfontInstalled(); } catch { /* not in the app shell */ }
+  const playing = sound ? ` Playing now${sound.running ? `, sound delay about ${sound.latencyMs} ms` : ' (click anywhere to start the audio)'}.` : '';
+  $('sfStatus').textContent = custom
+    ? `Using your SoundFont: ${fileName(custom)}.${playing}`
+    : installed ? `MuseScore General is installed.${playing}` : 'The sounds are not downloaded yet.';
+  $('sfDownload').hidden = installed || custom !== null;
+  $('sfBuiltin').hidden = custom === null;
+  $('sfTest').hidden = sound === null;
+}
+
+$('sfDownload').addEventListener('click', async () => {
+  const msg = $('sfMsg');
+  const bar = $('sfProgressBar');
+  const btn = $<HTMLButtonElement>('sfDownload');
+  btn.disabled = true;
+  $('sfProgress').hidden = false;
+  msg.className = 'msg';
+  msg.textContent = 'Downloading…';
+  const stop = await listen<{ received: number; total: number | null }>('soundfont-progress', (e) => {
+    const { received, total } = e.payload;
+    const mb = (n: number) => (n / 1048576).toFixed(1);
+    bar.style.transform = `scaleX(${total ? received / total : 0})`;
+    msg.textContent = total ? `Downloading… ${mb(received)} of ${mb(total)} MB` : `Downloading… ${mb(received)} MB`;
+  });
+  try {
+    await downloadBuiltinSoundfont();
+    msg.className = 'msg ok';
+    msg.textContent = 'Sounds ready. Choose "Built-in sound" above and press Connect.';
+  } catch (e) {
+    reportError(e, { step: 'download-soundfont' });
+    msg.className = 'msg';
+    msg.textContent = String(e);
+  } finally {
+    stop();
+    btn.disabled = false;
+    $('sfProgress').hidden = true;
+    void refreshSoundPanel();
+  }
+});
+
+$('sfOwn').addEventListener('click', async () => {
+  const msg = $('sfMsg');
+  const path = await openDialog({ multiple: false, directory: false, filters: [{ name: 'SoundFont', extensions: ['sf2', 'sf3', 'dls'] }] });
+  if (typeof path !== 'string') return;
+  const before = localStorage.getItem(SAVED_SOUNDFONT);
+  localStorage.setItem(SAVED_SOUNDFONT, path);
+  try {
+    msg.className = 'msg';
+    msg.textContent = sound ? 'Loading…' : '';
+    await reloadSound();
+    msg.className = 'msg ok';
+    msg.textContent = `Using ${fileName(path)}.`;
+  } catch (e) {
+    if (before) localStorage.setItem(SAVED_SOUNDFONT, before);
+    else localStorage.removeItem(SAVED_SOUNDFONT);
+    msg.className = 'msg';
+    msg.textContent = `Could not use that SoundFont: ${String(e instanceof Error ? e.message : e)}`;
+  }
+  void refreshSoundPanel();
+});
+
+$('sfBuiltin').addEventListener('click', async () => {
+  localStorage.removeItem(SAVED_SOUNDFONT);
+  try {
+    await reloadSound();
+  } catch (e) {
+    $('sfMsg').textContent = String(e instanceof Error ? e.message : e);
+  }
+  void refreshSoundPanel();
+});
+
+$('sfTest').addEventListener('click', () => {
+  const t = rustNow();
+  send([60, 64, 67].flatMap((n) => [{ t, data: [0x90, n, 96] }, { t: t + 1200, data: [0x80, n, 0] }]));
+});
 
 // ---------- Voices ----------
 
@@ -745,6 +928,8 @@ function render() {
   const s = !$('perform').hidden ? status() : null;
   if (s && engine) {
     $('chord').textContent = s.chord;
+    $('chordPad').hidden = !noKeyboard;
+    if (!hasUpdate()) $('portName').textContent = sound && !sound.running ? 'Click anywhere for sound' : connectedPort;
     $('modeName').textContent = MODE_NAMES[s.chordMode];
     $('splitName').textContent = noteName(engine.settings.splitPoint);
     if (document.activeElement !== tempoInput) tempoInput.value = String(Math.round(s.tempo));
@@ -801,10 +986,13 @@ void (async () => {
   await loadUserStyles();
   const ports = await refreshPorts();
   const saved = savedPorts();
-  if (saved && ports.inputs.includes(saved.input) && ports.outputs.includes(saved.output)) {
+  const inputOk = saved && (saved.input === NO_KEYBOARD || ports.inputs.includes(saved.input));
+  const outputOk = saved && (saved.output === BUILTIN || ports.outputs.includes(saved.output));
+  if (saved && inputOk && outputOk) {
     await connect(saved.input, saved.output);
     if (connectedPort) return;
   }
+  void refreshSoundPanel();
   showPage('settings');
 })();
 

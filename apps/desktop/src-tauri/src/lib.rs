@@ -6,6 +6,8 @@
 //! - The MIDI input callback passes right-hand notes and pedals straight to the output (no JavaScript
 //!   in the path) and forwards every message to the window for chord recognition.
 //! - On disconnect or exit: all notes off and Local Control back on, so the keyboard plays normally.
+//! - Either port may be absent: with the built-in sound there is no MIDI output (the window plays the
+//!   right hand into its own synthesizer), and with no keyboard there is no input.
 
 mod scheduler;
 
@@ -34,7 +36,8 @@ impl Default for Thru {
 }
 
 struct Connection {
-    tx: mpsc::Sender<Msg>,
+    /// The scheduler for the MIDI output; None when sound is made in the window.
+    tx: Option<mpsc::Sender<Msg>>,
     input: Option<MidiInputConnection<()>>,
     thread: Option<JoinHandle<()>>,
     output_name: String,
@@ -45,7 +48,9 @@ impl Drop for Connection {
         if let Some(input) = self.input.take() {
             input.close();
         }
-        let _ = self.tx.send(Msg::Close);
+        if let Some(tx) = &self.tx {
+            let _ = tx.send(Msg::Close);
+        }
         if let Some(t) = self.thread.take() {
             let _ = t.join();
         }
@@ -85,60 +90,80 @@ fn list_ports() -> Result<Ports, String> {
 }
 
 #[tauri::command]
-fn connect(app: AppHandle, state: State<'_, AppState>, input: String, output: String) -> Result<(), String> {
+fn connect(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    input: Option<String>,
+    output: Option<String>,
+) -> Result<(), String> {
     let mut guard = state.conn.lock().map_err(|e| e.to_string())?;
     *guard = None; // closes any previous connection first
 
-    let mo = MidiOutput::new("EkidongoMIDI").map_err(|e| e.to_string())?;
-    let out_port = mo
-        .ports()
-        .into_iter()
-        .find(|p| mo.port_name(p).map(|n| n == output).unwrap_or(false))
-        .ok_or_else(|| format!("MIDI output \"{output}\" not found"))?;
-    let out = mo
-        .connect(&out_port, "ekidongo-out")
-        .map_err(|e| format!("Could not open \"{output}\" (is another app using it?): {e}"))?;
+    let (tx, thread) = match &output {
+        Some(output) => {
+            let mo = MidiOutput::new("EkidongoMIDI").map_err(|e| e.to_string())?;
+            let out_port = mo
+                .ports()
+                .into_iter()
+                .find(|p| mo.port_name(p).map(|n| &n == output).unwrap_or(false))
+                .ok_or_else(|| format!("MIDI output \"{output}\" not found"))?;
+            let out = mo
+                .connect(&out_port, "ekidongo-out")
+                .map_err(|e| format!("Could not open \"{output}\" (is another app using it?): {e}"))?;
+            let (tx, rx) = mpsc::channel::<Msg>();
+            let thread = std::thread::Builder::new()
+                .name("midi-scheduler".into())
+                .spawn(move || scheduler::run(out, rx))
+                .map_err(|e| e.to_string())?;
+            // GM System On (unlocks the keyboard's drums and band sounds), then Local Control off:
+            // the keys now sound through the app, so the right hand isn't doubled.
+            let thru_now = *state.thru.read().map_err(|e| e.to_string())?;
+            let _ = tx.send(Msg::Now(vec![0xF0, 0x7E, 0x7F, 0x09, 0x01, 0xF7]));
+            let _ = tx.send(Msg::Now(vec![0xB0 | (thru_now.right_channel - 1), 122, 0]));
+            (Some(tx), Some(thread))
+        }
+        None => (None, None),
+    };
 
-    let (tx, rx) = mpsc::channel::<Msg>();
-    let thread = std::thread::Builder::new()
-        .name("midi-scheduler".into())
-        .spawn(move || scheduler::run(out, rx))
-        .map_err(|e| e.to_string())?;
+    let input_conn = match &input {
+        Some(input) => {
+            let mi = MidiInput::new("EkidongoMIDI").map_err(|e| e.to_string())?;
+            let in_port = mi
+                .ports()
+                .into_iter()
+                .find(|p| mi.port_name(p).map(|n| &n == input).unwrap_or(false))
+                .ok_or_else(|| format!("MIDI input \"{input}\" not found"))?;
+            let thru = state.thru.clone();
+            let tx_in = tx.clone();
+            let app_in = app.clone();
+            Some(
+                mi.connect(
+                    &in_port,
+                    "ekidongo-in",
+                    move |_stamp, msg, _| on_input(msg, &thru, tx_in.as_ref(), &app_in),
+                    (),
+                )
+                .map_err(|e| format!("Could not open \"{input}\": {e}"))?,
+            )
+        }
+        None => None,
+    };
 
-    // GM System On (unlocks the keyboard's drums and band sounds), then Local Control off:
-    // the keys now sound through the app, so the right hand isn't doubled.
-    let thru_now = *state.thru.read().map_err(|e| e.to_string())?;
-    let _ = tx.send(Msg::Now(vec![0xF0, 0x7E, 0x7F, 0x09, 0x01, 0xF7]));
-    let _ = tx.send(Msg::Now(vec![0xB0 | (thru_now.right_channel - 1), 122, 0]));
-
-    let mi = MidiInput::new("EkidongoMIDI").map_err(|e| e.to_string())?;
-    let in_port = mi
-        .ports()
-        .into_iter()
-        .find(|p| mi.port_name(p).map(|n| n == input).unwrap_or(false))
-        .ok_or_else(|| format!("MIDI input \"{input}\" not found"))?;
-    let thru = state.thru.clone();
-    let tx_in = tx.clone();
-    let app_in = app.clone();
-    let input_conn = mi
-        .connect(
-            &in_port,
-            "ekidongo-in",
-            move |_stamp, msg, _| on_input(msg, &thru, &tx_in, &app_in),
-            (),
-        )
-        .map_err(|e| format!("Could not open \"{input}\": {e}"))?;
-
-    *guard = Some(Connection { tx, input: Some(input_conn), thread: Some(thread), output_name: output });
+    *guard = Some(Connection { tx, input: input_conn, thread, output_name: output.unwrap_or_default() });
     Ok(())
 }
 
-fn on_input(msg: &[u8], thru: &RwLock<Thru>, tx: &mpsc::Sender<Msg>, app: &AppHandle) {
+fn on_input(msg: &[u8], thru: &RwLock<Thru>, tx: Option<&mpsc::Sender<Msg>>, app: &AppHandle) {
     let t = scheduler::now_ms();
     let Some(&status) = msg.first() else { return };
     if status >= 0xF0 {
         return; // clock, active sensing
     }
+    // Without a MIDI output the window plays everything (built-in sound): just forward the message.
+    let Some(tx) = tx else {
+        let _ = app.emit("midi-in", MidiIn { t, data: msg.to_vec() });
+        return;
+    };
     let cfg = thru.read().map(|g| *g).unwrap_or_default();
     let kind = status & 0xF0;
     if (kind == 0x80 || kind == 0x90) && msg.len() >= 3 {
@@ -176,7 +201,10 @@ fn schedule(state: State<'_, AppState>, events: Vec<Ev>) -> Result<(), String> {
     }
     let guard = state.conn.lock().map_err(|e| e.to_string())?;
     let conn = guard.as_ref().ok_or("not connected")?;
-    conn.tx.send(Msg::Events(events)).map_err(|e| e.to_string())
+    match &conn.tx {
+        Some(tx) => tx.send(Msg::Events(events)).map_err(|e| e.to_string()),
+        None => Ok(()), // built-in sound: the window plays its own events
+    }
 }
 
 #[tauri::command]
@@ -188,8 +216,8 @@ fn set_thru(state: State<'_, AppState>, thru: Thru) -> Result<(), String> {
 #[tauri::command]
 fn panic(state: State<'_, AppState>) -> Result<(), String> {
     let guard = state.conn.lock().map_err(|e| e.to_string())?;
-    if let Some(conn) = guard.as_ref() {
-        conn.tx.send(Msg::Panic).map_err(|e| e.to_string())?;
+    if let Some(tx) = guard.as_ref().and_then(|c| c.tx.as_ref()) {
+        tx.send(Msg::Panic).map_err(|e| e.to_string())?;
     }
     Ok(())
 }
@@ -289,6 +317,100 @@ fn read_midi_file(path: String) -> Result<Vec<u8>, String> {
     std::fs::read(p).map_err(|e| e.to_string())
 }
 
+// ---------- Built-in sound: the SoundFont ----------
+
+/// MuseScore General 0.2.0 (MIT, from FluidR3), downloaded once on request and checked byte for byte.
+const SOUNDFONT_URL: &str = "https://ftp.osuosl.org/pub/musescore/soundfont/MuseScore_General/MuseScore_General.sf3";
+const SOUNDFONT_SHA256: &str = "5b85b6c2c61d10b2b91cddd41efcce7b25cd31c8271d511c73afafbef20b6fa3";
+const SOUNDFONT_FILE: &str = "MuseScore_General.sf3";
+/// Largest SoundFont we load (a big piano bank can be several hundred MB).
+const MAX_SOUNDFONT: u64 = 2 * 1024 * 1024 * 1024;
+
+fn sounds_dir(app: &AppHandle) -> Result<std::path::PathBuf, String> {
+    let dir = app.path().app_data_dir().map_err(|e| e.to_string())?.join("sounds");
+    std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+    Ok(dir)
+}
+
+/// Whether the built-in SoundFont has been downloaded.
+#[tauri::command]
+fn builtin_soundfont_installed(app: AppHandle) -> Result<bool, String> {
+    Ok(sounds_dir(&app)?.join(SOUNDFONT_FILE).is_file())
+}
+
+#[derive(Serialize, Clone)]
+struct DownloadProgress {
+    received: u64,
+    total: Option<u64>,
+}
+
+/// Download the built-in SoundFont, reporting progress ("soundfont-progress"), and keep it only if
+/// its SHA-256 matches; a partial or altered file is never used.
+#[tauri::command]
+async fn download_builtin_soundfont(app: AppHandle) -> Result<(), String> {
+    use sha2::{Digest, Sha256};
+    use std::io::Write;
+    if rustls::crypto::CryptoProvider::get_default().is_none() {
+        let _ = rustls::crypto::ring::default_provider().install_default();
+    }
+    let dir = sounds_dir(&app)?;
+    let part = dir.join(format!("{SOUNDFONT_FILE}.part"));
+    let client = reqwest::Client::builder().user_agent("EkidongoMIDI").build().map_err(|e| e.to_string())?;
+    let mut res = client
+        .get(SOUNDFONT_URL)
+        .send()
+        .await
+        .and_then(|r| r.error_for_status())
+        .map_err(|e| format!("Could not download the sounds: {e}"))?;
+    let total = res.content_length();
+    let mut file = std::fs::File::create(&part).map_err(|e| e.to_string())?;
+    let mut hash = Sha256::new();
+    let mut received: u64 = 0;
+    let mut last_report = 0u64;
+    while let Some(chunk) = res.chunk().await.map_err(|e| format!("The download stopped: {e}"))? {
+        file.write_all(&chunk).map_err(|e| e.to_string())?;
+        hash.update(&chunk);
+        received += chunk.len() as u64;
+        if received - last_report >= 256 * 1024 || Some(received) == total {
+            last_report = received;
+            let _ = app.emit("soundfont-progress", DownloadProgress { received, total });
+        }
+    }
+    drop(file);
+    let digest: String = hash.finalize().iter().map(|b| format!("{b:02x}")).collect();
+    if digest != SOUNDFONT_SHA256 {
+        let _ = std::fs::remove_file(&part);
+        return Err("The downloaded sounds did not match the expected file, so they were not used. Please try again.".into());
+    }
+    std::fs::rename(&part, dir.join(SOUNDFONT_FILE)).map_err(|e| e.to_string())
+}
+
+/// Read a SoundFont as raw bytes (an ArrayBuffer in the window): the built-in one when no path is
+/// given, otherwise a .sf2 / .sf3 / .dls file the player chose.
+#[tauri::command]
+fn read_soundfont(app: AppHandle, path: Option<String>) -> Result<tauri::ipc::Response, String> {
+    let p = match path {
+        None => sounds_dir(&app)?.join(SOUNDFONT_FILE),
+        Some(path) => {
+            let p = std::path::PathBuf::from(path);
+            let ok = p
+                .extension()
+                .and_then(|e| e.to_str())
+                .map(|e| ["sf2", "sf3", "dls"].iter().any(|a| e.eq_ignore_ascii_case(a)))
+                .unwrap_or(false);
+            if !ok {
+                return Err("Choose a SoundFont file (.sf2, .sf3 or .dls)".into());
+            }
+            p
+        }
+    };
+    let len = std::fs::metadata(&p).map_err(|_| "The sounds are not installed yet.".to_string())?.len();
+    if len > MAX_SOUNDFONT {
+        return Err("That SoundFont is too large (over 2 GB).".into());
+    }
+    Ok(tauri::ipc::Response::new(std::fs::read(p).map_err(|e| e.to_string())?))
+}
+
 /// Crash and error reporting for the Rust side (panics in any thread, including the MIDI
 /// scheduler). Off when the build has no DSN. No personal data is sent.
 fn init_error_reporting() -> Option<sentry::ClientInitGuard> {
@@ -323,7 +445,10 @@ pub fn run() {
             list_user_styles,
             save_user_style,
             delete_user_style,
-            read_midi_file
+            read_midi_file,
+            builtin_soundfont_installed,
+            download_builtin_soundfont,
+            read_soundfont
         ])
         .build(tauri::generate_context!())
         .expect("error while building EkidongoMIDI");

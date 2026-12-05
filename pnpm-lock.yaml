@@ -197,6 +197,9 @@ importers:
       globals:
         specifier: ^17.14.0
         version: 17.14.0
+      spessasynth_core:
+        specifier: 4.4.15
+        version: 4.4.15
       typescript:
         specifier: ^6.0.3
         version: 6.0.3
@@ -227,6 +230,9 @@ importers:
       '@tauri-apps/plugin-updater':
         specifier: ^2.14.1
         version: 2.14.1
+      spessasynth_lib:
+        specifier: 4.4.12
+        version: 4.4.12
     devDependencies:
       '@tauri-apps/cli':
         specifier: ^2.12.0
@@ -983,6 +989,9 @@ packages:
       picomatch:
         optional: true
 
+  fflate@0.8.3:
+    resolution: {integrity: sha512-tbZNuJrLwGUp3zshBtdy4W+ORxZuIh8a5ilyIEQDC5rY1f3U20JMry0Ll3WBzU58EZKsEuJFXhb5gwv8CsPvgA==}
+
   file-entry-cache@11.1.5:
     resolution: {integrity: sha512-+PFTHITI08JIGhnNpGNI8T8inUpgZfk3GNEqfT9R2zZV2iFXg3CvqzSl/uEhs7TSGujYRELEANyDvS8Fj7+S7Q==}
 
@@ -1145,6 +1154,16 @@ packages:
   source-map-js@1.2.4:
     resolution: {integrity: sha512-J7ZjMvHd9O1fcT/5V09QWaaSl2BbWx3F6O08spde82Namf9UB0GxRVIPiNbVsdKkoizHiSpTodo3vp2bAy91MA==}
     engines: {node: '>=6.0.0'}
+
+  spessasynth_core@4.4.15:
+    resolution: {integrity: sha512-zLJcxtXTJayd0+DJE+Q8GNlcZPm/VnBUWVyWek9i9LYuez0qfPxecSXkOY0I6xumBNEF88FCjJ6jIQFn9xOlxw==}
+
+  spessasynth_lib@4.4.12:
+    resolution: {integrity: sha512-/gvv4y77Mrei36romn+FW2zSsUeYtuB6u7x77CblaZk90T26f+g2L3Bgwu+LlO/IP246oWNkpShcVkTx8arDqg==}
+
+  stb-vorbis@0.0.8:
+    resolution: {integrity: sha512-Ie2aMUt/su9FkfDefNy0Zmbx1U3/UO8MQU0vpdPfrymgGL4DaWXt17aT6KX7ZjrpLHicij4x+e3pTtGQEP3duw==}
+    engines: {node: '>=18'}
 
   std-env@4.3.0:
     resolution: {integrity: sha512-OtU/EgQ1kIm5KwqQpBC6ZEMXrZRui11w8zgfTWp8cdO9B8OaPsbA8bTHO2P+HNo1VlUTGMVBwPhydu6poeXiag==}
@@ -1908,6 +1927,8 @@ snapshots:
     optionalDependencies:
       picomatch: 4.0.7
 
+  fflate@0.8.3: {}
+
   file-entry-cache@11.1.5:
     dependencies:
       flat-cache: 6.1.23
@@ -2070,6 +2091,17 @@ snapshots:
   shebang-regex@3.0.0: {}
 
   source-map-js@1.2.4: {}
+
+  spessasynth_core@4.4.15:
+    dependencies:
+      fflate: 0.8.3
+      stb-vorbis: 0.0.8
+
+  spessasynth_lib@4.4.12:
+    dependencies:
+      spessasynth_core: 4.4.15
+
+  stb-vorbis@0.0.8: {}
 
   std-env@4.3.0: {}
 

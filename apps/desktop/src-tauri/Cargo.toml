@@ -22,3 +22,7 @@ tauri-plugin-dialog = "2"
 sentry = "0.49"
 tauri-plugin-updater = "2"
 tauri-plugin-process = "2"
+# Built-in sound: download the SoundFont once (same TLS setup as the updater) and verify it.
+reqwest = { version = "0.13", default-features = false, features = ["rustls-no-provider"] }
+rustls = { version = "0.23", default-features = false, features = ["ring"] }
+sha2 = "0.10"

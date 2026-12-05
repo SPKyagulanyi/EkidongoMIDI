@@ -8,6 +8,7 @@
 import { invoke } from '@tauri-apps/api/core';
 import { listen, type UnlistenFn } from '@tauri-apps/api/event';
 import type { ArrangerEngine, EngineConfig, MidiEvent } from '@ekidongo/engine';
+import type { BuiltinSound } from './sound.ts';
 
 export interface Ports {
   inputs: string[];
@@ -15,7 +16,8 @@ export interface Ports {
 }
 
 export const listPorts = () => invoke<Ports>('list_ports');
-export const connectPorts = (input: string, output: string) => invoke<void>('connect', { input, output });
+/** Either may be null: no keyboard, or the built-in sound instead of a MIDI output. */
+export const connectPorts = (input: string | null, output: string | null) => invoke<void>('connect', { input, output });
 export const disconnectPorts = () => invoke<void>('disconnect');
 export const panicNow = () => invoke<void>('panic');
 export const writeSetupFile = (path: string, contents: string) => invoke<void>('write_setup_file', { path, contents });
@@ -24,6 +26,10 @@ export const listUserStyles = () => invoke<string[]>('list_user_styles');
 export const saveUserStyle = (id: string, json: string) => invoke<void>('save_user_style', { id, json });
 export const deleteUserStyle = (id: string) => invoke<void>('delete_user_style', { id });
 export const readMidiFile = async (path: string) => new Uint8Array(await invoke<number[]>('read_midi_file', { path }));
+export const builtinSoundfontInstalled = () => invoke<boolean>('builtin_soundfont_installed');
+export const downloadBuiltinSoundfont = () => invoke<void>('download_builtin_soundfont');
+/** The built-in SoundFont (no path) or one the player chose; arrives as raw bytes. */
+export const readSoundfont = (path: string | null) => invoke<ArrayBuffer>('read_soundfont', { path });
 
 let offset = 0;
 
@@ -55,8 +61,15 @@ export function pushThru(cfg: Readonly<EngineConfig>): Promise<void> {
   });
 }
 
+/** When set, events play on the built-in sound instead of going to the MIDI output. */
+let sound: BuiltinSound | null = null;
+export function setSound(s: BuiltinSound | null): void {
+  sound = s;
+}
+
 export function send(events: MidiEvent[]): void {
   if (events.length === 0) return;
+  if (sound) return sound.send(events, rustNow());
   invoke('schedule', { events }).catch((e) => console.error('[bridge] schedule failed', e));
 }
 

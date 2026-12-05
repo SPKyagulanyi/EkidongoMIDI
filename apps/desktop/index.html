@@ -16,7 +16,7 @@
       <div class="panels">
         <section class="panel">
           <h2>Devices</h2>
-          <p class="muted small">Connect your keyboard by USB and switch it on. EkidongoMIDI remembers your choice and connects by itself next time.</p>
+          <p class="muted small">Connect your keyboard by USB and switch it on. EkidongoMIDI remembers your choice and connects by itself next time. No keyboard with you? Choose "No keyboard" and "Built-in sound" to practise on this computer.</p>
           <label>Keyboard (MIDI in) <select id="inPort"></select></label>
           <label>Sound (MIDI out) <select id="outPort"></select></label>
           <div class="row wrap">
@@ -24,6 +24,19 @@
             <button id="connectBtn" class="primary">Connect</button>
           </div>
           <p id="connectMsg" class="msg" role="status"></p>
+        </section>
+        <section class="panel">
+          <h2>Built-in sound</h2>
+          <p class="muted small">Play the band through this computer's speakers or headphones, without a keyboard's own sounds. Choose "Built-in sound" under Sound above.</p>
+          <p id="sfStatus" class="sf-status">Checking…</p>
+          <div id="sfProgress" class="progress" hidden><div id="sfProgressBar" class="progress-bar"></div></div>
+          <div class="row wrap">
+            <button id="sfDownload" class="primary" hidden>Download the sounds (40 MB, once)</button>
+            <button id="sfOwn" class="secondary">Use my own SoundFont…</button>
+            <button id="sfBuiltin" class="secondary" hidden>Use MuseScore General</button>
+            <button id="sfTest" class="secondary" hidden>Play a test chord</button>
+          </div>
+          <p id="sfMsg" class="msg" role="status"></p>
         </section>
         <section class="panel">
           <h2>Playing</h2>
@@ -69,6 +82,7 @@
           <h2>About</h2>
           <p><b>EkidongoMIDI</b> <span id="appVersion" class="muted"></span></p>
           <p class="muted small">Free software under the GNU GPL v3. The style library is not covered by the GPL.</p>
+          <p class="muted small">Built-in sound: MuseScore General SoundFont (from FluidR3 by Frank Wen, FluidR3Mono by Michael Cowgill, adapted by S. Christian Collins), MIT licence; synthesizer: spessasynth by Spessasus, Apache 2.0.</p>
           <p class="muted small">"Live Drums" styles use drum performances from the Groove MIDI Dataset by Google LLC, licensed under CC BY 4.0 (magenta.tensorflow.org/datasets/groove). Selected bars were cut and notes mapped to General MIDI.</p>
           <p class="muted small">Error reports, if any, are sent without personal data so problems can be fixed.</p>
           <div class="row wrap">
@@ -130,6 +144,11 @@
           <div id="section" class="big2">Main A</div>
           <div id="next" class="muted">Press Start, an Intro, or play a chord</div>
         </div>
+      </section>
+
+      <section id="chordPad" class="chord-pad" aria-label="Chord pad" hidden>
+        <div id="chordKinds" class="segmented" role="group" aria-label="Chord type"></div>
+        <div id="chordRoots" class="chord-roots"></div>
       </section>
 
       <section class="sections" aria-label="Sections">
