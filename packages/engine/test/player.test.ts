@@ -177,3 +177,18 @@ describe('ArrangerEngine', () => {
   });
 
 });
+
+describe('falling behind (sleep, a paused window)', () => {
+  it('skips notes that are long overdue instead of playing every missed bar at once', async () => {
+    const { ArrangerEngine, compileGridStyle, MAX_LATE_MS } = await import('../src/index.ts');
+    const style = compileGridStyle({ name: 'Late', tempo: 120, tracks: { bass: { type: 'bass', channel: 2, program: 33 } }, sections: { main_a: { drums: { kick: 'X.X.X.X.X.X.X.X.' }, bass: '1-1-1-1-1-1-1-1-' } } });
+    const e = new ArrangerEngine(style, { syncStart: false });
+    e.command({ type: 'start' }, 0);
+    e.tick(0);
+    const evs = e.tick(60_000); // a minute later in one jump
+    const ons = evs.filter((x) => (x.data[0]! & 0xf0) === 0x90 && x.data[2]! > 0);
+    expect(ons.length).toBeLessThan(20); // not the ~1000 notes of 30 missed bars
+    expect(ons.every((x) => x.t >= 60_000 - MAX_LATE_MS)).toBe(true);
+    expect(e.status(60_000).running).toBe(true); // and the band carries on
+  });
+});

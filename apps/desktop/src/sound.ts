@@ -4,28 +4,47 @@
  *
  * The engine stamps every event in ms on the Rust clock, about 40 ms ahead. Each one is scheduled at
  * the same distance ahead on the audio clock, so the groove keeps its timing exactly; events already
- * due play at once. A gain stage and a limiter set a healthy level without clipping.
+ * due play at once. Gain, a compressor and a soft clipper set a healthy level that never clips.
  */
 import { WorkletSynthesizer } from 'spessasynth_lib';
 import processorUrl from 'spessasynth_lib/dist/spessasynth_processor.min.js?url';
 import type { MidiEvent } from '@ekidongo/engine';
 
 /**
- * Output gain before the limiter. Measured through this exact path (MuseScore General, Afrobeat):
- * -23.8 LUFS with peaks at -8.7 dBTP at unity, too quiet for laptop speakers; +6 dB brings it to
- * about -18 LUFS, and the limiter catches louder SoundFonts.
+ * Output stage, measured through this exact path with MuseScore General: styles span about 12 dB
+ * at unity (Afrobeat -23.8 LUFS, a player's Ekitibwa -11.6 LUFS before gain), so a fixed gain alone
+ * is either too quiet or clips. Gain lifts quiet styles, a compressor evens out the loud ones, and a
+ * soft clipper at the very end guarantees the output never passes full scale.
  */
-const OUTPUT_GAIN = 2;
+const OUTPUT_GAIN = 1.6; // +4 dB
+/** Note-ons this late are not played (see send). */
+const STALE_MS = 300;
+/** The soft clipper's input range: it handles peaks up to this many times full scale. */
+const CLIP_RANGE = 4;
+
+/** Straight line up to 0.8, then a smooth bend that never reaches 1 (inputs up to CLIP_RANGE). */
+function softClipCurve(size = 4097): Float32Array<ArrayBuffer> {
+  const curve = new Float32Array(new ArrayBuffer(size * 4));
+  for (let i = 0; i < size; i++) {
+    const u = ((i / (size - 1)) * 2 - 1) * CLIP_RANGE;
+    const a = Math.abs(u);
+    curve[i] = Math.sign(u) * (a < 0.8 ? a : 0.8 + 0.18 * Math.tanh((a - 0.8) / 0.18));
+  }
+  return curve;
+}
 
 export class BuiltinSound {
   private readonly ctx: BaseAudioContext;
   private readonly synth: WorkletSynthesizer;
+  /** The final output (after the soft clipper), as the speakers get it. */
+  private readonly tap: AudioNode;
   /** Name of the loaded sound bank, for the settings screen. */
   bankName = '';
 
-  private constructor(ctx: BaseAudioContext, synth: WorkletSynthesizer) {
+  private constructor(ctx: BaseAudioContext, synth: WorkletSynthesizer, tap: AudioNode) {
     this.ctx = ctx;
     this.synth = synth;
+    this.tap = tap;
   }
 
   /** Start the audio engine and load a SoundFont (.sf2, .sf3 or .dls bytes). Tests pass an offline context. */
@@ -35,10 +54,13 @@ export class BuiltinSound {
     await synth.isReady;
     await synth.soundBankManager.addSoundBank(bank, 'main');
     const gain = new GainNode(ctx, { gain: OUTPUT_GAIN });
-    const limiter = new DynamicsCompressorNode(ctx, { threshold: -1, knee: 0, ratio: 20, attack: 0.001, release: 0.1 });
+    const compressor = new DynamicsCompressorNode(ctx, { threshold: -10, knee: 6, ratio: 6, attack: 0.003, release: 0.2 });
+    // The shaper reads -1..1, so scale down into it; its curve scales back up (straight line below 0.8).
+    const into = new GainNode(ctx, { gain: 1 / CLIP_RANGE });
+    const clipper = new WaveShaperNode(ctx, { curve: softClipCurve(), oversample: '4x' });
     synth.connect(gain);
-    gain.connect(limiter).connect(ctx.destination);
-    const s = new BuiltinSound(ctx, synth);
+    gain.connect(compressor).connect(into).connect(clipper).connect(ctx.destination);
+    const s = new BuiltinSound(ctx, synth, clipper);
     s.bankName = bankName;
     return s;
   }
@@ -52,6 +74,16 @@ export class BuiltinSound {
     return this.ctx.state === 'running';
   }
 
+  /** The audio clock in seconds; if it stops moving while running, the audio thread has stalled. */
+  get clock(): number {
+    return this.ctx.currentTime;
+  }
+
+  /** True when the context says it is playing (as opposed to waiting for a click, or closed). */
+  get claimsRunning(): boolean {
+    return this.ctx.state === 'running';
+  }
+
   /** What the player hears behind a key press: the audio device's own delay, in ms. */
   get latencyMs(): number {
     const c = this.ctx;
@@ -62,11 +94,31 @@ export class BuiltinSound {
   send(events: readonly MidiEvent[], now: number): void {
     const base = this.synth.currentTime;
     for (const ev of events) {
-      const time = base + Math.max(0, ev.t - now) / 1000;
       const d = ev.data;
+      // A note-on that is long overdue is dropped (a flood of them can stall the audio thread);
+      // note-offs and controllers always go through, so nothing sticks.
+      if (now - ev.t > STALE_MS && (d[0]! & 0xf0) === 0x90 && d[2]! > 0) continue;
+      const time = base + Math.max(0, ev.t - now) / 1000;
       if (d[0] === 0xf0) this.synth.systemExclusive(d.slice(1), 0, { time });
       else this.synth.sendMessage(d, 0, { time });
     }
+  }
+
+  /** Development only: record what the speakers get, for automated listening checks. */
+  async record(seconds: number): Promise<Blob> {
+    if (!(this.ctx instanceof AudioContext)) throw new Error('not live');
+    const dest = this.ctx.createMediaStreamDestination();
+    this.tap.connect(dest);
+    const rec = new MediaRecorder(dest.stream);
+    const chunks: Blob[] = [];
+    rec.ondataavailable = (e) => chunks.push(e.data);
+    const done = new Promise<void>((r) => (rec.onstop = () => r()));
+    rec.start();
+    await new Promise((r) => setTimeout(r, seconds * 1000));
+    rec.stop();
+    await done;
+    this.tap.disconnect(dest);
+    return new Blob(chunks, { type: rec.mimeType });
   }
 
   /** Silence everything at once, release tails included. */

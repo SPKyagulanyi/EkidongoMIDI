@@ -32,6 +32,7 @@ interface Sounding {
 /** Sustained notes with less than this left are not re-pitched on a chord change. */
 const RETRIGGER_MIN_MS = 120;
 
+
 export class StylePlayer {
   readonly arrangement: Arrangement;
   private readonly parts: Map<string, Part>;
@@ -192,6 +193,11 @@ export class StylePlayer {
     const beatMs = this.ms(this.barLen) / beatsPerBar;
     const beat = this.running ? Math.max(0, Math.floor((now - this.barStart) / beatMs)) % beatsPerBar : -1;
     return { beat, beatsPerBar, snapshot: this.arrangement.snapshot() };
+  }
+
+  /** Never render notes before time `t` (they are skipped, not played late); bars still advance. */
+  skipBefore(t: number): void {
+    if (this.running) this.renderedUntil = Math.max(this.renderedUntil, t);
   }
 
   /** All events from the last render up to `horizon` (ms), sorted by time. */

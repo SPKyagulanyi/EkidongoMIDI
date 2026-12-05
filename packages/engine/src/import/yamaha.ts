@@ -9,10 +9,12 @@
  * for three note ranges - we use the middle range, which covers most notes.
  *
  * Approximations (reported as warnings): one rule set per part (taken from Main A), alternative
- * phrases selected by chord type (chord mute) are reduced to the main phrase, Yamaha-specific voices
- * become the General MIDI voice with the same program number, both rhythm channels merge into one kit.
+ * phrases selected by chord type (chord mute) are reduced to the main phrase, Yamaha voices become the
+ * nearest General MIDI voice (see voices.ts: by program number, or by part name for Mega Voices), both
+ * rhythm channels merge into one kit.
  */
 import { parseSmf, type SmfFile } from '../midi/smf.ts';
+import { gmVoiceFor } from './voices.ts';
 import { PPQ, STYLE_FORMAT, STYLE_SCHEMA_VERSION, type NoteEvent, type Part, type Section, type SectionId, type Style } from '../style/schema.ts';
 
 export const YAMAHA_STYLE_EXTENSIONS = ['sty', 'prs', 'sst', 'bcs', 'fps'] as const;
@@ -167,10 +169,13 @@ export function importYamahaStyle(bytes: Uint8Array, fileName: string): YamahaIm
     // Instrument setup from the setup area (before the first section).
     const setup = smf.controls.filter((c) => c.channel === dest && c.tick <= firstSection);
     const last = (k: 'program' | 'cc', d1?: number) => [...setup].reverse().find((c) => c.kind === k && (d1 === undefined || c.d1 === d1));
-    let program = last('program')?.d1 ?? 0;
-    if (role === 'drums') program = GM2_KITS.has(program) ? program : 0;
+    const name = role === 'drums' ? 'Drums' : mainRule?.name || DEFAULT_NAMES[dest] || `Part ${channel}`;
+    const setProgram = last('program')?.d1;
+    const program = role === 'drums'
+      ? (setProgram !== undefined && GM2_KITS.has(setProgram) ? setProgram : 0)
+      : gmVoiceFor(mainRule?.name ?? '', role, setProgram, last('cc', 0)?.d2);
     const p: Part = {
-      id, name: role === 'drums' ? 'Drums' : mainRule?.name || DEFAULT_NAMES[dest] || `Part ${channel}`, role, channel, program,
+      id, name, role, channel, program,
       bankMsb: 0, bankLsb: 0,
       volume: last('cc', 7)?.d2 ?? 100, pan: last('cc', 10)?.d2 ?? 64, reverb: last('cc', 91)?.d2 ?? 40, chorus: last('cc', 93)?.d2 ?? 0,
       ...ruleFor(mainRule, role, sff2),

@@ -115,3 +115,15 @@ describe('mixer and voices', () => {
     expect(gmName(65)).toBe('Alto Sax');
   });
 });
+
+describe('right hand from outside the keyboard', () => {
+  it('plays the right voice, and the layer when it is on, even with pass-through in Rust', () => {
+    const e = new ArrangerEngine(style, { thruInEngine: false });
+    expect(e.rightHand(72, 100, 5)).toEqual([{ t: 5, data: [0x90, 72, 100] }]);
+    e.command({ type: 'config', config: { layerOn: true } }, 5);
+    expect(e.rightHand(72, 100, 6).map((x) => x.data)).toEqual([[0x90, 72, 100], [0x91, 72, 100]]);
+    e.command({ type: 'config', config: { layerOn: false } }, 7);
+    // The note-off still reaches the layer, so nothing is left hanging.
+    expect(e.rightHand(72, 0, 8).map((x) => x.data)).toEqual([[0x80, 72, 0], [0x81, 72, 0]]);
+  });
+});

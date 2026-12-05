@@ -2,14 +2,14 @@
  * Renders styles through the built-in sound engine (spessasynth + a SoundFont) to WAV, offline, with
  * the same ArrangerEngine the app runs: a check of the built-in sound without a keyboard or speakers.
  *
- *   node tools/render-builtin.ts <soundfont.sf2|sf3> <out-dir> [style-id ...] [--bars 8]
+ *   node tools/render-builtin.ts <soundfont.sf2|sf3> <out-dir> [style-id | Yamaha style file ...] [--bars 8]
  *
  * Plays Intro 1, a chord progression over Main A then Main B (with a fill), and Ending 1.
  */
 import { readFileSync, readdirSync, mkdirSync, writeFileSync } from 'node:fs';
-import { join, resolve } from 'node:path';
+import { basename, join, resolve } from 'node:path';
 import { audioToWav, SoundBankLoader, SpessaSynthProcessor } from 'spessasynth_core';
-import { ArrangerEngine, makeChord, validateStyle, type MidiEvent, type Style } from '../packages/engine/src/index.ts';
+import { ArrangerEngine, importYamahaStyle, makeChord, validateStyle, type MidiEvent, type Style } from '../packages/engine/src/index.ts';
 
 const RATE = 44100;
 const BLOCK = 128;
@@ -74,7 +74,12 @@ if (!sfPath || !outDir) {
 }
 const buf = readFileSync(sfPath);
 const bank = SoundBankLoader.fromArrayBuffer(buf.buffer.slice(buf.byteOffset, buf.byteOffset + buf.byteLength));
-const styles = loadStyles().filter((s) => ids.length === 0 || ids.includes(s.id));
+const files = ids.filter((x) => /\.(sty|prs|sst|bcs|fps)$/i.test(x));
+const named = ids.filter((x) => !files.includes(x));
+const styles = [
+  ...(named.length || !files.length ? loadStyles().filter((s) => named.length === 0 || named.includes(s.id)) : []),
+  ...files.map((f) => importYamahaStyle(readFileSync(f), basename(f)).style),
+];
 mkdirSync(outDir, { recursive: true });
 for (const style of styles) {
   const t0 = performance.now();

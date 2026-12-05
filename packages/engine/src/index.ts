@@ -13,3 +13,4 @@ export * from './play/arrangement.ts';
 export * from './play/mix.ts';
 export * from './play/player.ts';
 export * from './play/engine.ts';
+export * from './import/voices.ts';

@@ -61,6 +61,8 @@ impl Drop for Connection {
 struct AppState {
     conn: Mutex<Option<Connection>>,
     thru: Arc<RwLock<Thru>>,
+    /** Set to stop a SoundFont download (the part already fetched is kept, to continue later). */
+    cancel_download: std::sync::atomic::AtomicBool,
 }
 
 #[derive(Serialize)]
@@ -332,10 +334,24 @@ fn sounds_dir(app: &AppHandle) -> Result<std::path::PathBuf, String> {
     Ok(dir)
 }
 
-/// Whether the built-in SoundFont has been downloaded.
+#[derive(Serialize)]
+struct SoundfontStatus {
+    installed: bool,
+    /// Bytes of an unfinished download that the next download continues from.
+    partial: u64,
+}
+
+/// Whether the built-in SoundFont is installed, and how much of an unfinished download is kept.
 #[tauri::command]
-fn builtin_soundfont_installed(app: AppHandle) -> Result<bool, String> {
-    Ok(sounds_dir(&app)?.join(SOUNDFONT_FILE).is_file())
+fn builtin_soundfont_status(app: AppHandle) -> Result<SoundfontStatus, String> {
+    let dir = sounds_dir(&app)?;
+    let partial = std::fs::metadata(dir.join(format!("{SOUNDFONT_FILE}.part"))).map(|m| m.len()).unwrap_or(0);
+    Ok(SoundfontStatus { installed: dir.join(SOUNDFONT_FILE).is_file(), partial })
+}
+
+#[tauri::command]
+fn cancel_soundfont_download(state: State<'_, AppState>) {
+    state.cancel_download.store(true, std::sync::atomic::Ordering::SeqCst);
 }
 
 #[derive(Serialize, Clone)]
@@ -345,29 +361,70 @@ struct DownloadProgress {
 }
 
 /// Download the built-in SoundFont, reporting progress ("soundfont-progress"), and keep it only if
-/// its SHA-256 matches; a partial or altered file is never used.
+/// its SHA-256 matches; a partial or altered file is never used. An unfinished download (cancelled,
+/// or cut off by a slow connection) is continued from where it stopped, not started again.
 #[tauri::command]
-async fn download_builtin_soundfont(app: AppHandle) -> Result<(), String> {
+async fn download_builtin_soundfont(app: AppHandle, state: State<'_, AppState>) -> Result<(), String> {
     use sha2::{Digest, Sha256};
-    use std::io::Write;
+    use std::io::{Read, Write};
+    use std::sync::atomic::Ordering;
     if rustls::crypto::CryptoProvider::get_default().is_none() {
         let _ = rustls::crypto::ring::default_provider().install_default();
     }
+    state.cancel_download.store(false, Ordering::SeqCst);
     let dir = sounds_dir(&app)?;
     let part = dir.join(format!("{SOUNDFONT_FILE}.part"));
-    let client = reqwest::Client::builder().user_agent("EkidongoMIDI").build().map_err(|e| e.to_string())?;
-    let mut res = client
-        .get(SOUNDFONT_URL)
+
+    // What we already have counts towards the checksum.
+    let mut hash = Sha256::new();
+    let mut have: u64 = 0;
+    if let Ok(mut f) = std::fs::File::open(&part) {
+        let mut buf = vec![0u8; 1 << 20];
+        loop {
+            let n = f.read(&mut buf).map_err(|e| e.to_string())?;
+            if n == 0 {
+                break;
+            }
+            hash.update(&buf[..n]);
+            have += n as u64;
+        }
+    }
+
+    let client = reqwest::Client::builder()
+        .user_agent("EkidongoMIDI")
+        .connect_timeout(std::time::Duration::from_secs(30))
+        .build()
+        .map_err(|e| e.to_string())?;
+    let mut req = client.get(SOUNDFONT_URL);
+    if have > 0 {
+        req = req.header(reqwest::header::RANGE, format!("bytes={have}-"));
+    }
+    let mut res = req
         .send()
         .await
         .and_then(|r| r.error_for_status())
         .map_err(|e| format!("Could not download the sounds: {e}"))?;
-    let total = res.content_length();
-    let mut file = std::fs::File::create(&part).map_err(|e| e.to_string())?;
-    let mut hash = Sha256::new();
-    let mut received: u64 = 0;
+    let resumed = have > 0 && res.status() == reqwest::StatusCode::PARTIAL_CONTENT;
+    if have > 0 && !resumed {
+        // The server sent the whole file again: start over.
+        hash = Sha256::new();
+        have = 0;
+    }
+    let total = res.content_length().map(|n| n + have);
+    let mut file = std::fs::OpenOptions::new()
+        .create(true)
+        .write(true)
+        .append(resumed)
+        .truncate(!resumed)
+        .open(&part)
+        .map_err(|e| e.to_string())?;
+    let mut received = have;
     let mut last_report = 0u64;
-    while let Some(chunk) = res.chunk().await.map_err(|e| format!("The download stopped: {e}"))? {
+    let _ = app.emit("soundfont-progress", DownloadProgress { received, total });
+    while let Some(chunk) = res.chunk().await.map_err(|e| format!("The download stopped: {e}. Press Download to continue."))? {
+        if state.cancel_download.load(Ordering::SeqCst) {
+            return Err("Download paused. Press Download to continue where it stopped.".into());
+        }
         file.write_all(&chunk).map_err(|e| e.to_string())?;
         hash.update(&chunk);
         received += chunk.len() as u64;
@@ -446,7 +503,8 @@ pub fn run() {
             save_user_style,
             delete_user_style,
             read_midi_file,
-            builtin_soundfont_installed,
+            builtin_soundfont_status,
+            cancel_soundfont_download,
             download_builtin_soundfont,
             read_soundfont
         ])

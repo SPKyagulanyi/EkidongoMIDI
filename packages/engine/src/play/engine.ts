@@ -151,6 +151,11 @@ interface Fade {
 }
 
 const FADE_STEP_MS = 50;
+/**
+ * Notes due more than this long ago are skipped, not played late: after the computer sleeps or the
+ * window is paused, the band picks up where it should be instead of blasting every missed bar.
+ */
+export const MAX_LATE_MS = 1000;
 
 export class ArrangerEngine {
   private player: StylePlayer;
@@ -292,14 +297,28 @@ export class ArrangerEngine {
           }
         }
       } else if (c.thruInEngine) {
-        out.push({ t: now, data: [(on ? 0x90 : 0x80) | (c.rightChannel - 1), d1, on ? d2 : 0] });
-        if (c.layerOn || !on) out.push({ t: now, data: [(on ? 0x90 : 0x80) | (c.layerChannel - 1), d1, on ? d2 : 0] });
+        out.push(...this.rightHand(d1, on ? d2 : 0, now));
       }
     } else if (type === 0xb0 && c.thruInEngine && d1 !== 122) {
       // Pedals and controllers follow the right-hand voices.
       out.push({ t: now, data: [0xb0 | (c.rightChannel - 1), d1, d2] });
       out.push({ t: now, data: [0xb0 | (c.layerChannel - 1), d1, d2] });
     }
+    return out;
+  }
+
+  /**
+   * A right-hand note on the right voice (and the layer when it is on), whatever the pass-through
+   * setting: for notes that don't come from the keyboard, such as the computer keys. Velocity 0 = off.
+   * Note-offs always go to the layer too, so turning the layer off mid-note never leaves it stuck.
+   */
+  rightHand(note: number, velocity: number, now: number): MidiEvent[] {
+    const c = this.config;
+    const on = velocity > 0;
+    const n = Math.max(0, Math.min(127, Math.round(note)));
+    const v = on ? Math.max(1, Math.min(127, Math.round(velocity))) : 0;
+    const out: MidiEvent[] = [{ t: now, data: [(on ? 0x90 : 0x80) | (c.rightChannel - 1), n, v] }];
+    if (c.layerOn || !on) out.push({ t: now, data: [(on ? 0x90 : 0x80) | (c.layerChannel - 1), n, v] });
     return out;
   }
 
@@ -417,6 +436,7 @@ export class ArrangerEngine {
       if (chord) this.applyChord(chord, now);
     }
     const horizon = now + this.config.lookaheadMs;
+    this.player.skipBefore(now - MAX_LATE_MS);
     this.runFade(now, horizon);
     const out = this.pending.splice(0);
     out.push(...this.player.render(horizon));

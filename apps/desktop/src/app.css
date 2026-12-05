@@ -266,3 +266,36 @@ details summary { cursor: pointer; color: var(--muted); }
 .sf-status { margin: 0; }
 .progress { height: 8px; overflow: hidden; background: var(--bg); border: 1px solid var(--line); border-radius: 4px; }
 .progress-bar { height: 100%; background: var(--accent); transform: scaleX(0); transform-origin: left; transition: transform 0.2s ease-out; }
+
+/* Computer keys: letters play notes; amber keys fall in the chord zone */
+.qwerty { display: flex; flex-wrap: wrap; align-items: center; gap: 10px 18px; padding: 8px 12px; background: var(--surface); border: 1px solid var(--line); border-radius: 14px; }
+.qwerty-group { display: flex; align-items: center; gap: 6px; }
+.qwerty-val { min-width: 64px; text-align: center; font-weight: 700; font-variant-numeric: tabular-nums; }
+button.mini { min-height: 40px; padding: 0 10px; font-size: 18px; }
+button.mini kbd { margin-left: 6px; }
+.qwerty-hint { margin: 0; }
+.piano { --black-w: 6%; position: relative; flex: 1 1 360px; display: flex; height: 64px; min-width: 300px; }
+.pk { min-height: 0; padding: 0; border-radius: 0 0 6px 6px; display: flex; align-items: flex-end; justify-content: center; touch-action: none; }
+.pk.white { flex: 1; height: 100%; background: #d9dce3; border: 1px solid #9aa1ae; color: #333; }
+.pk.black { position: absolute; top: 0; width: var(--black-w); height: 60%; z-index: 1; background: #22262e; border: 1px solid #000; color: #c9ced8; }
+.pk-letter { font-size: 11px; font-weight: 700; padding-bottom: 4px; pointer-events: none; }
+.pk.white.chord-zone { background: #e9cf9c; }
+.pk.black.chord-zone { background: #5a4520; }
+.pk.down.white { background: var(--accent); color: #111; }
+.pk.down.black { background: var(--accent); color: #111; }
+#qwertyToggle[aria-pressed='true'] { background: var(--accent); border-color: var(--accent); color: #111; font-weight: 700; }
+/* With the chord pad or the computer keys showing, everything else gives up some height so Start
+   stays on screen in a 700 px window. */
+.page:has(#qwertyBody:not([hidden]), #chordPad:not([hidden])) { gap: 10px; padding-top: 14px; padding-bottom: 12px; }
+.page:has(#qwertyBody:not([hidden]), #chordPad:not([hidden])) .sections { gap: 8px; }
+.page:has(#qwertyBody:not([hidden]), #chordPad:not([hidden])) .mains button { height: 64px; }
+.page:has(#qwertyBody:not([hidden]), #chordPad:not([hidden])) .grid6 button { height: 48px; }
+.page:has(#qwertyBody:not([hidden]), #chordPad:not([hidden])) .transport button { height: 56px; }
+.page:has(#qwertyBody:not([hidden]), #chordPad:not([hidden])) .card { padding: 10px 16px; gap: 4px; }
+.page:has(#qwertyBody:not([hidden]), #chordPad:not([hidden])) .big { font-size: 48px; }
+.page:has(#qwertyBody:not([hidden]), #chordPad:not([hidden])) .big2 { font-size: 34px; }
+.page:has(#qwertyBody:not([hidden]), #chordPad:not([hidden])) .piano { height: 54px; }
+.page:has(#qwertyBody:not([hidden]), #chordPad:not([hidden])) .style-btn { min-height: 52px; }
+.page:has(#qwertyBody:not([hidden]), #chordPad:not([hidden])) .bar { gap: 8px 16px; }
+.page:has(#qwertyBody:not([hidden]), #chordPad:not([hidden])) .reg-grid button,
+.page:has(#qwertyBody:not([hidden]), #chordPad:not([hidden])) .voice-btn { min-height: 50px; }

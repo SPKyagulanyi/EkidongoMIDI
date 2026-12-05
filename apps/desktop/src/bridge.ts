@@ -26,7 +26,9 @@ export const listUserStyles = () => invoke<string[]>('list_user_styles');
 export const saveUserStyle = (id: string, json: string) => invoke<void>('save_user_style', { id, json });
 export const deleteUserStyle = (id: string) => invoke<void>('delete_user_style', { id });
 export const readMidiFile = async (path: string) => new Uint8Array(await invoke<number[]>('read_midi_file', { path }));
-export const builtinSoundfontInstalled = () => invoke<boolean>('builtin_soundfont_installed');
+/** Installed, and bytes of an unfinished download that the next download continues from. */
+export const builtinSoundfontStatus = () => invoke<{ installed: boolean; partial: number }>('builtin_soundfont_status');
+export const cancelSoundfontDownload = () => invoke<void>('cancel_soundfont_download');
 export const downloadBuiltinSoundfont = () => invoke<void>('download_builtin_soundfont');
 /** The built-in SoundFont (no path) or one the player chose; arrives as raw bytes. */
 export const readSoundfont = (path: string | null) => invoke<ArrayBuffer>('read_soundfont', { path });

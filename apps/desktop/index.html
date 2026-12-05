@@ -32,6 +32,7 @@
           <div id="sfProgress" class="progress" hidden><div id="sfProgressBar" class="progress-bar"></div></div>
           <div class="row wrap">
             <button id="sfDownload" class="primary" hidden>Download the sounds (40 MB, once)</button>
+            <button id="sfPause" class="secondary" hidden>Pause download</button>
             <button id="sfOwn" class="secondary">Use my own SoundFont…</button>
             <button id="sfBuiltin" class="secondary" hidden>Use MuseScore General</button>
             <button id="sfTest" class="secondary" hidden>Play a test chord</button>
@@ -117,6 +118,7 @@
         </div>
 
         <div class="row wrap">
+          <button id="qwertyToggle" class="secondary" aria-pressed="false" title="Play notes and chords from the computer keyboard (M)">Keys <kbd>M</kbd></button>
           <button id="recordBtn" class="secondary">Record</button>
           <button id="mixerBtn" class="secondary" title="Mixer (X)">Mixer</button>
           <button id="listsBtn" class="secondary">Set lists</button>
@@ -149,6 +151,22 @@
       <section id="chordPad" class="chord-pad" aria-label="Chord pad" hidden>
         <div id="chordKinds" class="segmented" role="group" aria-label="Chord type"></div>
         <div id="chordRoots" class="chord-roots"></div>
+      </section>
+
+      <section id="qwertyBody" class="qwerty" aria-label="Computer keys" hidden>
+        <div class="qwerty-group" role="group" aria-label="Octave">
+          <span class="muted small">Octave</span>
+          <button id="octDown" class="mini" aria-label="Octave down">&minus;<kbd>Z</kbd></button>
+          <span id="qwertyRange" class="qwerty-val"></span>
+          <button id="octUp" class="mini" aria-label="Octave up">+<kbd>X</kbd></button>
+        </div>
+        <div class="qwerty-group" role="group" aria-label="Velocity">
+          <span class="muted small">Velocity</span>
+          <button id="velDown" class="mini" aria-label="Softer">&minus;<kbd>C</kbd></button>
+          <span id="qwertyVel" class="qwerty-val"></span>
+          <button id="velUp" class="mini" aria-label="Louder">+<kbd>V</kbd></button>
+        </div>
+        <div id="qwertyPiano" class="piano"></div>
       </section>
 
       <section class="sections" aria-label="Sections">
@@ -190,8 +208,8 @@
         </div>
       </section>
 
-      <footer class="muted small keys">
-        Keys: Space start/stop · A–D main · F fill · E ending · S styles · X mixer · 1–8 registrations · PgUp/PgDn songs · ↑/↓ tempo · Esc reset
+      <footer id="keysHelp" class="muted small keys">
+        Keys: Space start/stop · A–D main · F fill · E ending · S styles · X mixer · M computer keys · 1–8 registrations · PgUp/PgDn songs · ↑/↓ tempo · Esc reset
       </footer>
     </main>
 

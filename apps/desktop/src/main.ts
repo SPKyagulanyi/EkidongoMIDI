@@ -5,10 +5,11 @@ import {
 import { open as openDialog, save as saveDialog } from '@tauri-apps/plugin-dialog';
 import { listen } from '@tauri-apps/api/event';
 import {
-  builtinSoundfontInstalled, connectPorts, disconnectPorts, downloadBuiltinSoundfont, listPorts, listUserStyles, panicNow, pushThru,
+  builtinSoundfontStatus, cancelSoundfontDownload, connectPorts, disconnectPorts, downloadBuiltinSoundfont, listPorts, listUserStyles, panicNow, pushThru,
   readMidiFile, readSetupFile, readSoundfont, runEngine, rustNow, saveUserStyle, send, setSound, syncClock, writeSetupFile,
 } from './bridge.ts';
 import { BuiltinSound } from './sound.ts';
+import { createComputerKeys } from './computer-keys.ts';
 import { createMixer } from './mixer.ts';
 import { createRecorder } from './recorder.ts';
 import { appVersion, initObservability, reportError } from './observability.ts';
@@ -76,6 +77,7 @@ type Page = 'settings' | 'perform' | 'mixer' | 'voices' | 'lists' | 'recorder';
 const PAGES: Page[] = ['settings', 'perform', 'mixer', 'voices', 'lists', 'recorder'];
 function showPage(p: Page) {
   if (!$('recorder').hidden && p !== 'recorder') recorder.close();
+  if (p !== 'perform') computerKeys.releaseAll();
   for (const id of PAGES) $(id).hidden = id !== p;
   if (p === 'mixer') mixer.open();
   else mixer.close();
@@ -137,7 +139,10 @@ function fill(sel: HTMLSelectElement, names: string[], preferred: string | undef
   const opts = names.map((n) => new Option(n, n));
   const x = new Option(extra[1], extra[0]);
   for (const o of where === 'start' ? [x, ...opts] : [...opts, x]) sel.add(o);
-  const pick = [...sel.options].find((o) => o.value === preferred) ?? opts.find((o) => /roland|piano|keyboard/i.test(o.value)) ?? sel.options[0];
+  // Windows' own "Microsoft GS Wavetable Synth" lags and sounds thin: never the first choice.
+  const usable = opts.filter((o) => !/microsoft gs wavetable/i.test(o.value));
+  if (where === 'end' && usable.length === 0) sel.prepend(x);
+  const pick = [...sel.options].find((o) => o.value === preferred) ?? usable.find((o) => /roland|piano|keyboard/i.test(o.value)) ?? (usable.length ? usable[0] : x);
   if (pick) pick.selected = true;
 }
 
@@ -152,7 +157,7 @@ const fileName = (path: string) => path.split(/[\\/]/).pop() ?? path;
 async function startSound(): Promise<void> {
   if (sound) return;
   const custom = localStorage.getItem(SAVED_SOUNDFONT);
-  if (!custom && !(await builtinSoundfontInstalled())) {
+  if (!custom && !(await builtinSoundfontStatus()).installed) {
     throw new Error('The built-in sounds are not downloaded yet: press "Download the sounds" in Settings, then Connect.');
   }
   const bytes = await readSoundfont(custom);
@@ -175,6 +180,27 @@ async function reloadSound(): Promise<void> {
   await startSound();
   engine?.resendSetup(rustNow());
 }
+
+/**
+ * Watchdog: Chromium can stall an audio context (a device change such as headphones or Bluetooth, or
+ * a reload while playing) while it still reports "running", and the band goes silent. If the audio
+ * clock stops for two checks in a row, rebuild the built-in sound; the setup is sent again.
+ */
+let lastClock = -1;
+let stalledChecks = 0;
+let healing = false;
+setInterval(() => {
+  if (!sound || healing || !sound.claimsRunning) { stalledChecks = 0; lastClock = -1; return; }
+  const c = sound.clock;
+  stalledChecks = c === lastClock ? stalledChecks + 1 : 0;
+  lastClock = c;
+  if (stalledChecks < 2) return;
+  healing = true;
+  stalledChecks = 0;
+  reportError(new Error('built-in sound stalled; restarting it'), { step: 'audio-watchdog' });
+  void reloadSound().catch((e) => reportError(e, { step: 'audio-watchdog-restart' })).finally(() => (healing = false));
+}, 1000);
+window.addEventListener('beforeunload', () => void sound?.close());
 
 // Browsers start audio only after a click or key press; any one will do.
 const wake = () => sound?.resume();
@@ -199,6 +225,7 @@ async function connect(input: string, output: string) {
     msg.className = 'msg ok';
     msg.textContent = `Connected to ${connectedPort}.`;
     await startEngine();
+    computerKeys.setOn(noKeyboard); // with no keyboard, the computer keys are the keyboard
     if (!hasUpdate()) $('portName').textContent = connectedPort;
     void refreshSoundPanel();
     showPage('perform');
@@ -578,10 +605,30 @@ $('fadeBtn').addEventListener('click', () => command({ type: status()?.running ?
 $('resetBtn').addEventListener('click', resetSound);
 function resetSound() {
   if (!engine) return;
+  computerKeys.releaseAll();
   send(engine.panic(rustNow()));
   sound?.panic();
   void panicNow();
 }
+
+// ---------- Computer keys: play from the computer keyboard or the on-screen piano ----------
+
+const computerKeys = createComputerKeys({
+  // Below the split point a note is a chord note (as from the keyboard's left hand); above, the melody.
+  note: (n, v) => {
+    if (!engine) return;
+    const t = rustNow();
+    if (n < engine.settings.splitPoint) send(engine.input([v ? 0x90 : 0x80, n, v], t));
+    else send(engine.rightHand(n, v, t));
+  },
+  splitPoint: () => engine?.settings.splitPoint ?? 54,
+});
+document.addEventListener('keyup', (e) => {
+  if (computerKeys.key(e, false)) e.preventDefault();
+});
+
+const KEYS_HELP = 'Keys: Space start/stop · A–D main · F fill · E ending · S styles · X mixer · M computer keys · 1–8 registrations · PgUp/PgDn songs · ↑/↓ tempo · Esc reset';
+const KEYS_HELP_PLAYING = "Playing from the computer keys: A–' notes (amber = chords) · Z/X octave · C/V velocity · Shift + A–D main, F fill, E ending, S styles, X mixer · Space start/stop · M keys off · Esc reset";
 
 // ---------- Chord pad (no keyboard) ----------
 
@@ -615,30 +662,39 @@ renderChordPad();
 
 // ---------- Settings: built-in sound panel ----------
 
+const SOUNDFONT_BYTES = 39_900_972;
+let downloading = false;
+const mb = (n: number) => (n / 1e6).toFixed(1);
+
 async function refreshSoundPanel() {
   const custom = localStorage.getItem(SAVED_SOUNDFONT);
   let installed = false;
-  try { installed = await builtinSoundfontInstalled(); } catch { /* not in the app shell */ }
+  let partial = 0;
+  try { ({ installed, partial } = await builtinSoundfontStatus()); } catch { /* not in the app shell */ }
   const playing = sound ? ` Playing now${sound.running ? `, sound delay about ${sound.latencyMs} ms` : ' (click anywhere to start the audio)'}.` : '';
   $('sfStatus').textContent = custom
     ? `Using your SoundFont: ${fileName(custom)}.${playing}`
-    : installed ? `MuseScore General is installed.${playing}` : 'The sounds are not downloaded yet.';
+    : installed ? `MuseScore General is installed.${playing}`
+    : partial ? `Part of the sounds is downloaded (${mb(partial)} of ${mb(SOUNDFONT_BYTES)} MB).` : 'The sounds are not downloaded yet.';
   $('sfDownload').hidden = installed || custom !== null;
+  if (!downloading) $('sfDownload').textContent = partial ? 'Continue the download' : 'Download the sounds (40 MB, once)';
   $('sfBuiltin').hidden = custom === null;
   $('sfTest').hidden = sound === null;
 }
 
+$('sfPause').addEventListener('click', () => void cancelSoundfontDownload());
 $('sfDownload').addEventListener('click', async () => {
   const msg = $('sfMsg');
   const bar = $('sfProgressBar');
   const btn = $<HTMLButtonElement>('sfDownload');
   btn.disabled = true;
+  downloading = true;
+  $('sfPause').hidden = false;
   $('sfProgress').hidden = false;
   msg.className = 'msg';
-  msg.textContent = 'Downloading…';
+  msg.textContent = 'Connecting…';
   const stop = await listen<{ received: number; total: number | null }>('soundfont-progress', (e) => {
     const { received, total } = e.payload;
-    const mb = (n: number) => (n / 1048576).toFixed(1);
     bar.style.transform = `scaleX(${total ? received / total : 0})`;
     msg.textContent = total ? `Downloading… ${mb(received)} of ${mb(total)} MB` : `Downloading… ${mb(received)} MB`;
   });
@@ -652,7 +708,9 @@ $('sfDownload').addEventListener('click', async () => {
     msg.textContent = String(e);
   } finally {
     stop();
+    downloading = false;
     btn.disabled = false;
+    $('sfPause').hidden = true;
     $('sfProgress').hidden = true;
     void refreshSoundPanel();
   }
@@ -891,8 +949,12 @@ document.addEventListener('keydown', (e) => {
   const onMixer = !$('mixer').hidden;
   if (!onMixer && $('perform').hidden) return;
   if (onMixer && mixer.key(e)) return void e.preventDefault();
+  if (!onMixer && computerKeys.key(e, true)) return void e.preventDefault();
   if (e.ctrlKey || e.metaKey || e.altKey) return;
   const k = e.key.toLowerCase();
+  if (!onMixer && k === 'm') return void (e.preventDefault(), computerKeys.setOn(!computerKeys.on));
+  // While the computer keys play notes, a plain letter never changes the band: panel letters need Shift.
+  if (!onMixer && computerKeys.on && !e.shiftKey && /^[a-z]$/.test(k)) return void e.preventDefault();
   // Keys that work on the playing screen and in the mixer alike.
   if (k === ' ') startStop();
   else if (k >= '1' && k <= String(BANK_SIZE)) pressReg(Number(k) - 1);
@@ -929,6 +991,8 @@ function render() {
   if (s && engine) {
     $('chord').textContent = s.chord;
     $('chordPad').hidden = !noKeyboard;
+    const help = computerKeys.on ? KEYS_HELP_PLAYING : KEYS_HELP;
+    if ($('keysHelp').textContent !== help) $('keysHelp').textContent = help;
     if (!hasUpdate()) $('portName').textContent = sound && !sound.running ? 'Click anywhere for sound' : connectedPort;
     $('modeName').textContent = MODE_NAMES[s.chordMode];
     $('splitName').textContent = noteName(engine.settings.splitPoint);
@@ -975,6 +1039,11 @@ function render() {
     }
   }
   requestAnimationFrame(render);
+}
+
+// Development builds only: a handle for automated checks (DevTools); compiled out of releases.
+if (import.meta.env.DEV) {
+  (window as unknown as Record<string, unknown>).__ekidongo = { engine: () => engine, sound: () => sound, status, computerKeys, reloadSound, now: rustNow };
 }
 
 // ---------- Startup: reconnect to the last keyboard automatically ----------
