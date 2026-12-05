@@ -24,6 +24,9 @@
             <button id="connectBtn" class="primary">Connect</button>
           </div>
           <p id="connectMsg" class="msg" role="status"></p>
+          <label>Pedals / controller (optional) <select id="ctlPort"></select></label>
+          <p class="muted small">A USB footswitch or pad to run the band with (see Pedals and controllers). It never plays sound.</p>
+          <p id="ctlMsg" class="msg" role="status"></p>
         </section>
         <section class="panel">
           <h2>Built-in sound</h2>
@@ -65,6 +68,12 @@
             </select>
           </label>
           <label class="check"><input id="syncStopSetting" type="checkbox" /> Synchro Stop: lifting your left hand stops the band</label>
+        </section>
+        <section class="panel controls-panel" aria-labelledby="controlsTitle">
+          <h2 id="controlsTitle">Pedals and controllers</h2>
+          <p class="muted small">Run the band with your feet or a pad: choose your footswitch or pad under Devices, press Learn, then press the footswitch or pad you want to use. Next Main goes A → B → C → D and back to A, so one footswitch can switch between verse and chorus. Your keyboard's keys always play music and its damper pedal always sustains: they are never used for controls. Its soft or middle pedal can be, if you have one.</p>
+          <p id="controlsMsg" class="msg" role="status"></p>
+          <ul id="controlsList" class="controls-list" aria-label="Actions and their controls"></ul>
         </section>
         <section class="panel">
           <h2>Your setups</h2>

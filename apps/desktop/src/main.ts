@@ -6,7 +6,7 @@ import { open as openDialog, save as saveDialog } from '@tauri-apps/plugin-dialo
 import { listen } from '@tauri-apps/api/event';
 import {
   builtinSoundfontStatus, cancelSoundfontDownload, defaultAudioOutput, openSoundSettings, connectPorts, deleteUserStyle, listStyleFiles, disconnectPorts, downloadBuiltinSoundfont, listPorts, listUserStyles, panicNow, pushThru,
-  readMidiFile, readSetupFile, readSoundfont, runEngine, rustNow, saveUserStyle, send, setSound, syncClock, writeSetupFile,
+  readMidiFile, readSetupFile, readSoundfont, runEngine, rustNow, saveUserStyle, send, setConsumed, connectController, setSound, syncClock, writeSetupFile,
 } from './bridge.ts';
 import { BuiltinSound } from './sound.ts';
 import { createComputerKeys } from './computer-keys.ts';
@@ -19,6 +19,7 @@ import {
   type Registration, type Setlist,
 } from './library.ts';
 import { loadStyles } from './styles.ts';
+import { ACTION_NAMES, CONTROL_ACTIONS, Controls, describeTrigger, loadControls, type ControlAction, type ControlDevice } from './controls.ts';
 import { importYamahaStyle, validateStyle, YAMAHA_STYLE_EXTENSIONS } from '@ekidongo/engine';
 
 const $ = <T extends HTMLElement>(id: string): T => {
@@ -41,6 +42,8 @@ const SAVED_STYLE = 'ekidongo.style';
 const SAVED_SETTINGS = 'ekidongo.settings';
 /** Path of the player's own SoundFont; absent = the built-in MuseScore General. */
 const SAVED_SOUNDFONT = 'ekidongo.soundfont';
+/** Pedals, pads and keys learned as app controls. */
+const SAVED_CONTROLS = 'ekidongo.controls';
 /** Choices in the device lists that aren't MIDI ports. */
 const NO_KEYBOARD = '\u0000none';
 const BUILTIN = '\u0000builtin';
@@ -78,6 +81,7 @@ function persist() {
 type Page = 'settings' | 'perform' | 'mixer' | 'voices' | 'lists' | 'recorder';
 const PAGES: Page[] = ['settings', 'perform', 'mixer', 'voices', 'lists', 'recorder'];
 function showPage(p: Page) {
+  if (p !== 'settings' && controls.learningAction) { controls.learn(null); renderControls(); }
   if (!$('recorder').hidden && p !== 'recorder') recorder.close();
   if (p !== 'perform') computerKeys.releaseAll();
   for (const id of PAGES) $(id).hidden = id !== p;
@@ -99,6 +103,7 @@ $('settingsBtn').addEventListener('click', () => {
   void refreshSoundPanel();
   syncSettingsForm();
   renderLibrary();
+  renderControls();
   showPage('settings');
 });
 
@@ -111,6 +116,7 @@ async function refreshPorts(): Promise<{ inputs: string[]; outputs: string[] }> 
     const saved = savedPorts();
     fill($('inPort'), ports.inputs, saved?.input, [NO_KEYBOARD, 'No keyboard: play chords on the screen'], 'end');
     fill($('outPort'), ports.outputs, saved?.output, [BUILTIN, `${BUILTIN_LABEL} (this computer)`], ports.outputs.length ? 'end' : 'start');
+    fillControllerList(ports.inputs);
     msg.className = 'msg';
     msg.textContent = ports.outputs.length || ports.inputs.length
       ? (connectedPort ? `Connected to ${connectedPort}.` : '')
@@ -221,6 +227,7 @@ async function connect(input: string, output: string) {
     sound?.resume();
     // Built-in sound with a keyboard that makes its own sound (the same name as an output): turn that
     // sound off, so the player hears the computer alone, not every key twice.
+    if (input === controllerPort) await useController(NO_CONTROLLER); // one device can't be both
     const keyboardOut = builtin && input !== NO_KEYBOARD && (await listPorts()).outputs.includes(input) ? input : null;
     await connectPorts(input === NO_KEYBOARD ? null : input, builtin ? null : output, keyboardOut);
     const { rttMs } = await syncClock();
@@ -248,6 +255,40 @@ $('connectBtn').addEventListener('click', () => {
   if (!input || !output) return void ($('connectMsg').textContent = 'Choose a keyboard (or "No keyboard") and a sound.');
   void connect(input, output);
 });
+
+// ---------- Settings: pedals / controller device ----------
+
+/** A footswitch or pad: a second input, used only for controls (see controls.ts). */
+const SAVED_CONTROLLER = 'ekidongo.controllerPort';
+const NO_CONTROLLER = '';
+let controllerPort = '';
+
+function fillControllerList(inputs: string[]) {
+  const sel = $<HTMLSelectElement>('ctlPort');
+  const keyboard = savedPorts()?.input;
+  const wanted = controllerPort || localStorage.getItem(SAVED_CONTROLLER) || NO_CONTROLLER;
+  sel.replaceChildren(new Option('None', NO_CONTROLLER), ...inputs.filter((n) => n !== keyboard).map((n) => new Option(n, n)));
+  sel.value = [...sel.options].some((o) => o.value === wanted) ? wanted : NO_CONTROLLER;
+}
+
+async function useController(name: string) {
+  const msg = $('ctlMsg');
+  msg.className = 'msg';
+  try {
+    await connectController(name || null);
+    controllerPort = name;
+    if (name) localStorage.setItem(SAVED_CONTROLLER, name);
+    else localStorage.removeItem(SAVED_CONTROLLER);
+    msg.className = name ? 'msg ok' : 'msg';
+    msg.textContent = name ? `Listening to ${name} for pedals and pads.` : '';
+  } catch (e) {
+    controllerPort = '';
+    msg.textContent = String(e);
+  }
+  renderControls();
+}
+$('ctlPort').addEventListener('change', () => void useController($<HTMLSelectElement>('ctlPort').value));
+void listen<{ t: number; data: number[] }>('control-in', (e) => void onControl(e.payload.data, 'controller'));
 
 // ---------- Settings: playing options ----------
 
@@ -536,6 +577,8 @@ async function startEngine() {
     engine = new ArrangerEngine(style, {
       // With the built-in sound the engine plays the right hand too; otherwise Rust passes it through.
       thruInEngine: sound !== null,
+      // Off at start: the player may just want to play the piano; they press Sync Start when they want the band.
+      syncStart: false,
       ...(s.chordMode && { chordMode: s.chordMode }),
       ...(s.splitPoint && { splitPoint: s.splitPoint }),
       ...(s.fadeMs && { fadeMs: s.fadeMs }),
@@ -550,7 +593,7 @@ async function startEngine() {
   }
   await pushThru(engine.settings);
   if (!engineRunning) {
-    await runEngine(() => engine!);
+    await runEngine(() => engine!, (data) => onControl(data, 'keyboard'));
     engineRunning = true;
   }
   showStyle(style);
@@ -1114,6 +1157,102 @@ function songStep(delta: number) {
 $('prevSong').addEventListener('click', () => songStep(-1));
 $('nextSong').addEventListener('click', () => songStep(1));
 
+// ---------- Pedals and controllers (MIDI learn) ----------
+
+const controls = new Controls(loadControls(localStorage, SAVED_CONTROLS));
+setConsumed(controls.consumedMask());
+let controlsMsg = '';
+
+/** Every incoming MIDI message passes here first; true keeps a keyboard message from the engine. */
+function onControl(data: number[], device: ControlDevice = 'keyboard'): boolean {
+  const h = controls.handle(data, device);
+  if (h.learned) {
+    controlsMsg = `${describeTrigger(controls.assignments[h.learned]!)} now runs "${ACTION_NAMES[h.learned]}".`;
+    storeControls();
+  }
+  if (h.damper || h.key) {
+    controlsMsg = h.damper
+      ? 'The damper pedal stays your sustain pedal. Press a footswitch or pad on your pedals / controller device.'
+      : 'Keys always play music. Press a footswitch or pad on your pedals / controller device.';
+    renderControls();
+  }
+  if (h.action) runAction(h.action);
+  return h.consumed;
+}
+
+function storeControls() {
+  localStorage.setItem(SAVED_CONTROLS, JSON.stringify(controls.assignments));
+  setConsumed(controls.consumedMask());
+  if (engine) void pushThru(engine.settings);
+  renderControls();
+}
+
+/** The Main to go to from the current (or already queued) one, among the style's Mains, wrapping round. */
+function stepMain(delta: 1 | -1) {
+  const s = status();
+  if (!s) return;
+  const mains = (['mainA', 'mainB', 'mainC', 'mainD'] as MainId[]).filter((m) => s.available.includes(m));
+  if (!mains.length) return;
+  const queued = [...s.queue].reverse().find((q) => q.startsWith('main'));
+  const from = (queued ?? (s.running && s.section.startsWith('main') ? s.section : s.lastMain)) as MainId;
+  const i = mains.indexOf(from);
+  const next = mains[(i < 0 ? 0 : i + delta + mains.length) % mains.length]!;
+  command({ type: 'main', id: next });
+}
+
+function runAction(a: ControlAction) {
+  if (!engine) return;
+  switch (a) {
+    case 'startStop': return startStop();
+    case 'syncStart': return command({ type: 'config', config: { syncStart: !engine.settings.syncStart } });
+    case 'nextMain': return stepMain(1);
+    case 'prevMain': return stepMain(-1);
+    case 'fill': return command({ type: 'fill' });
+    case 'break': return command({ type: 'break' });
+    case 'intro': return command({ type: 'intro', n: 1 });
+    case 'ending': return command({ type: 'ending', n: 1 });
+    case 'mainA': case 'mainB': case 'mainC': case 'mainD': return command({ type: 'main', id: a });
+    case 'tapTempo': return tap();
+    case 'fade': return command({ type: status()?.running ? 'fadeOut' : 'fadeIn' });
+    case 'nextSong': return songStep(1);
+    case 'prevSong': return songStep(-1);
+    case 'reset': return resetSound();
+  }
+}
+
+function renderControls() {
+  const learning = controls.learningAction;
+  $('controlsList').replaceChildren(...CONTROL_ACTIONS.map((a) => {
+    const tr = controls.assignments[a];
+    const isLearning = learning === a;
+    const learnBtn = el('button', { className: 'secondary mini', textContent: isLearning ? 'Cancel' : 'Learn' });
+    learnBtn.setAttribute('aria-label', isLearning ? `Stop learning ${ACTION_NAMES[a]}` : `Learn a control for ${ACTION_NAMES[a]}`);
+    learnBtn.setAttribute('aria-pressed', String(isLearning));
+    learnBtn.addEventListener('click', () => {
+      controls.learn(isLearning ? null : a);
+      controlsMsg = '';
+      renderControls();
+    });
+    const clearBtn = el('button', { className: 'secondary mini', textContent: 'Clear', disabled: !tr });
+    clearBtn.setAttribute('aria-label', `Clear the control for ${ACTION_NAMES[a]}`);
+    clearBtn.addEventListener('click', () => {
+      controls.clear(a);
+      controlsMsg = '';
+      storeControls();
+    });
+    const what = isLearning ? 'Press it now…' : tr ? describeTrigger(tr) : 'Not set';
+    return el('li', { className: isLearning ? 'learning' : '' },
+      el('span', { className: 'cname', textContent: ACTION_NAMES[a] }),
+      el('span', { className: tr || isLearning ? 'cwhat' : 'cwhat muted', textContent: what }),
+      learnBtn, clearBtn);
+  }));
+  $('controlsMsg').textContent = learning
+    ? controllerPort || (connectedPort && !noKeyboard)
+      ? controlsMsg || `Press the footswitch, pad or button for "${ACTION_NAMES[learning]}".`
+      : 'Choose your pedals / controller device first (Devices, above).'
+    : controlsMsg;
+}
+
 // ---------- Keyboard ----------
 
 document.addEventListener('keydown', (e) => {
@@ -1229,9 +1368,12 @@ if (import.meta.env.DEV) {
 
 window.addEventListener('beforeunload', () => void panicNow());
 renderRegs();
+renderControls();
 requestAnimationFrame(render);
 void (async () => {
   const ports = await refreshPorts();
+  const savedController = localStorage.getItem(SAVED_CONTROLLER);
+  if (savedController && ports.inputs.includes(savedController) && savedController !== savedPorts()?.input) await useController(savedController);
   const saved = savedPorts();
   const inputOk = saved && (saved.input === NO_KEYBOARD || ports.inputs.includes(saved.input));
   const outputOk = saved && (saved.output === BUILTIN || ports.outputs.includes(saved.output));

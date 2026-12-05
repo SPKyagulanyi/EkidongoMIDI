@@ -23,6 +23,8 @@ export const listPorts = () => invoke<Ports>('list_ports');
 export const connectPorts = (input: string | null, output: string | null, silence: string | null = null) =>
   invoke<void>('connect', { input, output, silence });
 export const disconnectPorts = () => invoke<void>('disconnect');
+/** The optional pedals / controller input (null closes it). Its messages arrive as "control-in". */
+export const connectController = (input: string | null) => invoke<void>('connect_controller', { input });
 export const panicNow = () => invoke<void>('panic');
 export const writeSetupFile = (path: string, contents: string) => invoke<void>('write_setup_file', { path, contents });
 export const readSetupFile = (path: string) => invoke<string>('read_setup_file', { path });
@@ -64,6 +66,12 @@ export async function syncClock(samples = 8): Promise<{ offset: number; rttMs: n
 /** Current time on the Rust clock. */
 export const rustNow = () => performance.now() + offset;
 
+/** Learned pedals and keys (see controls.ts): Rust keeps them from the sound. */
+let consumed: number[] = new Array<number>(12).fill(0);
+export function setConsumed(mask: number[]): void {
+  consumed = mask;
+}
+
 export function pushThru(cfg: Readonly<EngineConfig>): Promise<void> {
   return invoke('set_thru', {
     thru: {
@@ -72,6 +80,7 @@ export function pushThru(cfg: Readonly<EngineConfig>): Promise<void> {
       rightChannel: cfg.rightChannel,
       layerChannel: cfg.layerChannel,
       layerOn: cfg.layerOn,
+      consumed,
     },
   });
 }
@@ -88,9 +97,13 @@ export function send(events: MidiEvent[]): void {
   invoke('schedule', { events }).catch((e) => console.error('[bridge] schedule failed', e));
 }
 
-/** Runs the engine against the Rust clock. Returns a stop function. */
-export async function runEngine(getEngine: () => ArrangerEngine): Promise<() => void> {
+/**
+ * Runs the engine against the Rust clock. Returns a stop function. `filter` sees every incoming
+ * message first; when it returns true (a learned pedal or key), the engine never gets the message.
+ */
+export async function runEngine(getEngine: () => ArrangerEngine, filter: (data: number[]) => boolean = () => false): Promise<() => void> {
   const unlisten: UnlistenFn = await listen<{ t: number; data: number[] }>('midi-in', (e) => {
+    if (filter(e.payload.data)) return;
     send(getEngine().input(e.payload.data, e.payload.t));
   });
   const timer = setInterval(() => send(getEngine().tick(rustNow())), 10);

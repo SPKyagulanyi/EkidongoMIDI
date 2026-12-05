@@ -27,11 +27,22 @@ pub struct Thru {
     right_channel: u8,
     layer_channel: u8,
     layer_on: bool,
+    /// Pedals, keys and program changes learned as app controls (12 words: notes, CCs, programs; bit
+    /// n of the 384 is kind * 128 + number). They run actions and are never passed to the sound.
+    #[serde(default)]
+    consumed: [u32; 12],
+}
+
+impl Thru {
+    fn is_consumed(&self, kind: usize, number: u8) -> bool {
+        let bit = kind * 128 + usize::from(number & 0x7F);
+        self.consumed[bit >> 5] & (1 << (bit & 31)) != 0
+    }
 }
 
 impl Default for Thru {
     fn default() -> Self {
-        Thru { split_point: 54, split_enabled: true, right_channel: 1, layer_channel: 2, layer_on: false }
+        Thru { split_point: 54, split_enabled: true, right_channel: 1, layer_channel: 2, layer_on: false, consumed: [0; 12] }
     }
 }
 
@@ -67,6 +78,9 @@ impl Drop for Connection {
 #[derive(Default)]
 struct AppState {
     conn: Mutex<Option<Connection>>,
+    /// An optional second input for footswitches and pads. Its messages only run app controls: they
+    /// never reach the engine or the sound, so it is kept apart from the keyboard (and its reconnects).
+    controller: Mutex<Option<MidiInputConnection<()>>>,
     thru: Arc<RwLock<Thru>>,
     /** Set to stop a SoundFont download (the part already fetched is kept, to continue later). */
     cancel_download: std::sync::atomic::AtomicBool,
@@ -160,12 +174,7 @@ fn connect(
 
     let input_conn = match &input {
         Some(input) => {
-            let mi = MidiInput::new("EkidongoMIDI").map_err(|e| e.to_string())?;
-            let in_port = mi
-                .ports()
-                .into_iter()
-                .find(|p| mi.port_name(p).map(|n| &n == input).unwrap_or(false))
-                .ok_or_else(|| format!("MIDI input \"{input}\" not found"))?;
+            let (mi, in_port) = find_input(input)?;
             let thru = state.thru.clone();
             let tx_in = tx.clone();
             let app_in = app.clone();
@@ -188,6 +197,41 @@ fn connect(
     };
 
     *guard = Some(Connection { tx, input: input_conn, thread, output_name: output.unwrap_or_default(), keyboard });
+    Ok(())
+}
+
+fn find_input(name: &str) -> Result<(MidiInput, midir::MidiInputPort), String> {
+    let mi = MidiInput::new("EkidongoMIDI").map_err(|e| e.to_string())?;
+    let port = mi
+        .ports()
+        .into_iter()
+        .find(|p| mi.port_name(p).map(|n| n == name).unwrap_or(false))
+        .ok_or_else(|| format!("MIDI input \"{name}\" not found"))?;
+    Ok((mi, port))
+}
+
+/// Open (or with None, close) the pedals / controller input. Its messages arrive as "control-in".
+#[tauri::command]
+fn connect_controller(app: AppHandle, state: State<'_, AppState>, input: Option<String>) -> Result<(), String> {
+    let mut guard = state.controller.lock().map_err(|e| e.to_string())?;
+    if let Some(old) = guard.take() {
+        old.close();
+    }
+    let Some(input) = input else { return Ok(()) };
+    let (mi, port) = find_input(&input)?;
+    let conn = mi
+        .connect(
+            &port,
+            "ekidongo-controller",
+            move |_stamp, msg, _| {
+                if msg.first().is_some_and(|&s| s < 0xF0) {
+                    let _ = app.emit("control-in", MidiIn { t: scheduler::now_ms(), data: msg.to_vec() });
+                }
+            },
+            (),
+        )
+        .map_err(|e| format!("Could not open \"{input}\": {e}"))?;
+    *guard = Some(conn);
     Ok(())
 }
 
@@ -239,7 +283,14 @@ fn on_input(msg: &[u8], thru: &RwLock<Thru>, tx: Option<&mpsc::Sender<Msg>>, app
     };
     let cfg = thru.read().map(|g| *g).unwrap_or_default();
     let kind = status & 0xF0;
-    if (kind == 0x80 || kind == 0x90) && msg.len() >= 3 {
+    let control = match kind {
+        0x80 | 0x90 => cfg.is_consumed(0, msg.get(1).copied().unwrap_or(0)),
+        0xB0 => cfg.is_consumed(1, msg.get(1).copied().unwrap_or(0)),
+        _ => false,
+    };
+    if control {
+        // A learned pedal or key: the window runs its action; the sound never hears it.
+    } else if (kind == 0x80 || kind == 0x90) && msg.len() >= 3 {
         let right_zone = !cfg.split_enabled || msg[1] >= cfg.split_point;
         if right_zone {
             let on = kind == 0x90 && msg[2] > 0;
@@ -637,6 +688,7 @@ pub fn run() {
             clock_now,
             list_ports,
             connect,
+            connect_controller,
             disconnect,
             connected_output,
             schedule,
@@ -670,7 +722,16 @@ pub fn run() {
 
 #[cfg(test)]
 mod tests {
-    use super::Duplicates;
+    use super::{Duplicates, Thru};
+
+    #[test]
+    fn learned_controls_are_found_by_kind_and_number() {
+        let mut t = Thru::default();
+        t.consumed[6] = 1 << 3; // CC 67: bit 128 + 67 = 195, word 6, bit 3
+        assert!(t.is_consumed(1, 67));
+        assert!(!t.is_consumed(0, 67)); // the note with the same number still plays
+        assert!(!t.is_consumed(1, 64));
+    }
 
     #[test]
     fn drops_the_same_key_sent_again_on_another_channel() {

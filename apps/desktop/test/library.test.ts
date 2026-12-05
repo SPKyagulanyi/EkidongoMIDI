@@ -15,6 +15,15 @@ function memoryStorage() {
 }
 
 describe('registrations', () => {
+  it('never switches Sync Start on when recalled', () => {
+    const e = new ArrangerEngine(style, { syncStart: true });
+    const reg = capture('Saved with Sync Start on', e.status(0), 54);
+    expect(reg.syncStart).toBe(true);
+    const fresh = new ArrangerEngine(style, { syncStart: false });
+    for (const c of recallPlan(reg, fresh.status(0), false).commands) fresh.command(c, 0);
+    expect(fresh.settings.syncStart).toBe(false);
+  });
+
   it('captures and recalls a full setup', () => {
     const e = new ArrangerEngine(style);
     e.command({ type: 'tempo', bpm: 132 }, 0);

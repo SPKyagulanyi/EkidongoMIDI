@@ -155,9 +155,11 @@ export function recallPlan(reg: Registration, current: EngineStatus, freeze: boo
   for (const slot of ['right', 'layer', 'left'] as const) {
     commands.push({ type: 'voice', slot, program: reg.voices[slot].program, volume: reg.voices[slot].volume, ...(reg.voiceMix && { mix: reg.voiceMix[slot] }) });
   }
+  // Sync Start is never recalled: the player turns it on when they want it, so a song never starts the
+  // band by surprise (registrations saved while it was on would otherwise switch it back on).
   commands.push({
     type: 'config',
-    config: { layerOn: reg.layerOn, splitPoint: reg.splitPoint, chordMode: reg.chordMode, syncStart: reg.syncStart, syncStop: reg.syncStop },
+    config: { layerOn: reg.layerOn, splitPoint: reg.splitPoint, chordMode: reg.chordMode, syncStop: reg.syncStop },
   });
   if (freeze) return { commands };
 
