@@ -406,6 +406,10 @@ async fn download_builtin_soundfont(app: AppHandle, state: State<'_, AppState>) 
     use sha2::{Digest, Sha256};
     use std::io::{Read, Write};
     use std::sync::atomic::Ordering;
+    // The same TLS provider as Tauri's updater. rustls 0.23.48 marks it deprecated for lacking
+    // post-quantum key exchange; that does not matter for a public file checked by its SHA-256, and
+    // the alternative (aws-lc-rs) needs a C toolchain with CMake and NASM to build on Windows.
+    #[allow(deprecated)]
     if rustls::crypto::CryptoProvider::get_default().is_none() {
         let _ = rustls::crypto::ring::default_provider().install_default();
     }
