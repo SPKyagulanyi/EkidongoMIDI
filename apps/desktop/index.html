@@ -71,13 +71,20 @@
           <p class="muted small">Importing replaces your 8 registration buttons and adds the file's set lists.</p>
           <p id="setupsMsg" class="msg" role="status"></p>
         </section>
-        <section class="panel">
-          <h2>Your styles</h2>
+        <section class="panel library-panel" aria-labelledby="libTitle">
+          <h2 id="libTitle">Your styles</h2>
           <p class="muted small">Import Yamaha style files you own (.sty, .prs, .sst, .bcs, .fps). They go into "Yamaha (yours)" in the style browser, on this computer only: Yamaha styles are copyrighted, so they are never shared or uploaded.</p>
           <div class="row wrap">
-            <button id="importYamaha" class="secondary">Import Yamaha styles…</button>
+            <button id="importYamahaFolder" class="secondary">Import a folder…</button>
+            <button id="importYamaha" class="secondary">Import files…</button>
+            <button id="libRefresh" class="secondary" title="Read your styles again from this computer">Refresh</button>
           </div>
           <p id="importMsg" class="msg" role="status"></p>
+          <div class="lib-head">
+            <input id="libSearch" type="search" placeholder="Search your styles" aria-label="Search your styles" />
+            <span id="libCount" class="muted small"></span>
+          </div>
+          <ul id="libList" class="lib-list" aria-label="Your styles"></ul>
         </section>
         <section class="panel">
           <h2>About</h2>

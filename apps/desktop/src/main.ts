@@ -5,7 +5,7 @@ import {
 import { open as openDialog, save as saveDialog } from '@tauri-apps/plugin-dialog';
 import { listen } from '@tauri-apps/api/event';
 import {
-  builtinSoundfontStatus, cancelSoundfontDownload, connectPorts, disconnectPorts, downloadBuiltinSoundfont, listPorts, listUserStyles, panicNow, pushThru,
+  builtinSoundfontStatus, cancelSoundfontDownload, connectPorts, deleteUserStyle, listStyleFiles, disconnectPorts, downloadBuiltinSoundfont, listPorts, listUserStyles, panicNow, pushThru,
   readMidiFile, readSetupFile, readSoundfont, runEngine, rustNow, saveUserStyle, send, setSound, syncClock, writeSetupFile,
 } from './bridge.ts';
 import { BuiltinSound } from './sound.ts';
@@ -49,6 +49,8 @@ const CATEGORY_ORDER = ['My styles', 'Yamaha (yours)', 'African', 'East African'
 const MODE_NAMES: Record<ChordMode, string> = { fingered: 'Fingered', multi: 'Multi Finger', single: 'Single Finger' };
 
 const { styles, errors } = loadStyles();
+/** Styles that ship with the app (never removable); the rest are the player's own. */
+const BUNDLED = new Set(styles.map((s) => s.id));
 if (errors.length) console.warn('[styles] skipped invalid styles', errors);
 let styleIndex = Math.max(0, styles.findIndex((s) => s.id === (localStorage.getItem(SAVED_STYLE) ?? 'afrobeat-live')));
 let engine: ArrangerEngine | null = null;
@@ -96,6 +98,7 @@ $('settingsBtn').addEventListener('click', () => {
   void refreshPorts();
   void refreshSoundPanel();
   syncSettingsForm();
+  renderLibrary();
   showPage('settings');
 });
 
@@ -317,37 +320,161 @@ $('importSetups').addEventListener('click', async () => {
 
 // ---------- Import Yamaha styles (personal library only) ----------
 
-$('importYamaha').addEventListener('click', async () => {
+const baseName = (path: string) => path.split(/[\\/]/).pop() ?? path;
+const folderName = (path: string) => path.split(/[\\/]/).slice(-2, -1)[0] ?? '';
+const slug = (t: string) => t.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '');
+const sameBytes = (a: Uint8Array, b: Uint8Array) => a.length === b.length && a.every((x, i) => x === b[i]);
+
+/**
+ * Import Yamaha style files into the player's library. In one batch, the same file found twice (a
+ * copy in another folder) is imported once, and two different files with the same name both stay,
+ * the second named after its folder: "HappyReggae.S655 (PIUS)".
+ */
+async function importStyleFiles(paths: string[]) {
   const msg = $('importMsg');
+  const seen = new Map<string, Uint8Array>();
+  let ok = 0;
+  let copies = 0;
+  const failed: string[] = [];
+  for (const [i, path] of paths.entries()) {
+    const file = baseName(path);
+    msg.className = 'msg';
+    msg.textContent = `Importing ${i + 1} of ${paths.length}: ${file}`;
+    try {
+      const bytes = await readMidiFile(path);
+      const { style } = importYamahaStyle(bytes, file);
+      const earlier = seen.get(style.id);
+      if (earlier && sameBytes(earlier, bytes)) { copies++; continue; }
+      if (earlier) {
+        const folder = folderName(path);
+        style.id = `${style.id.slice(0, 60 - slug(folder).length)}-${slug(folder) || 'copy'}`.slice(0, 64).replace(/-+$/, '');
+        style.name = `${style.name} (${folder || 'copy'})`;
+      }
+      seen.set(style.id, bytes);
+      const r = validateStyle(style);
+      if (!r.ok) throw new Error(r.errors[0]);
+      await saveUserStyle(r.style.id, JSON.stringify(r.style));
+      const at = styles.findIndex((s) => s.id === r.style.id);
+      if (at >= 0) styles[at] = r.style;
+      else styles.push(r.style);
+      checked.add(r.style);
+      ok++;
+    } catch (e) {
+      failed.push(`${file} (${e instanceof Error ? e.message : String(e)})`);
+    }
+  }
+  msg.className = failed.length ? 'msg' : 'msg ok';
+  msg.textContent = `Imported ${ok} style${ok === 1 ? '' : 's'} into "Yamaha (yours)".` +
+    (copies ? ` ${copies} duplicate cop${copies === 1 ? 'y was' : 'ies were'} skipped.` : '') +
+    (failed.length ? ` Not imported: ${failed.slice(0, 3).join('; ')}${failed.length > 3 ? '…' : ''}` : '');
+  renderLibrary();
+  return { ok, copies, failed };
+}
+
+$('importYamaha').addEventListener('click', async () => {
   try {
     const picked = await openDialog({ multiple: true, directory: false, filters: [{ name: 'Yamaha styles', extensions: [...YAMAHA_STYLE_EXTENSIONS] }] });
     const paths = Array.isArray(picked) ? picked : typeof picked === 'string' ? [picked] : [];
-    if (!paths.length) return;
-    let ok = 0;
-    const failed: string[] = [];
-    for (const [i, path] of paths.entries()) {
-      const file = path.split(/[\\/]/).pop() ?? path;
-      msg.className = 'msg';
-      msg.textContent = `Importing ${i + 1} of ${paths.length}: ${file}`;
-      try {
-        const { style } = importYamahaStyle(await readMidiFile(path), file);
-        const r = validateStyle(style);
-        if (!r.ok) throw new Error(r.errors[0]);
-        await saveUserStyle(r.style.id, JSON.stringify(r.style));
-        const at = styles.findIndex((s) => s.id === r.style.id);
-        if (at >= 0) styles[at] = r.style;
-        else styles.push(r.style);
-        ok++;
-      } catch (e) {
-        failed.push(`${file} (${e instanceof Error ? e.message : String(e)})`);
-      }
-    }
-    msg.className = failed.length ? 'msg' : 'msg ok';
-    msg.textContent = `Imported ${ok} of ${paths.length} styles into "Yamaha (yours)".${failed.length ? ` Not imported: ${failed.slice(0, 3).join('; ')}${failed.length > 3 ? '…' : ''}` : ''} Yamaha voices play with your keyboard's nearest General MIDI sounds.`;
+    if (paths.length) await importStyleFiles(paths);
   } catch (e) {
     reportError(e, { step: 'import-yamaha' });
+    $('importMsg').textContent = `Import failed: ${String(e)}`;
+  }
+});
+
+$('importYamahaFolder').addEventListener('click', async () => {
+  const msg = $('importMsg');
+  try {
+    const dir = await openDialog({ directory: true, multiple: false });
+    if (typeof dir !== 'string') return;
+    const paths = await listStyleFiles(dir);
+    if (!paths.length) { msg.className = 'msg'; msg.textContent = 'No Yamaha style files in that folder.'; return; }
+    await importStyleFiles(paths);
+  } catch (e) {
+    reportError(e, { step: 'import-yamaha-folder' });
     msg.textContent = `Import failed: ${String(e)}`;
   }
+});
+
+// ---------- Your styles: the library, with Remove and Refresh ----------
+
+let pendingRemove: { id: string; timer: number } | null = null;
+
+function renderLibrary() {
+  const own = styles.filter((s) => !BUNDLED.has(s.id));
+  const q = $<HTMLInputElement>('libSearch').value.trim().toLowerCase();
+  const shown = q ? own.filter((s) => `${s.name} ${s.category}`.toLowerCase().includes(q)) : own;
+  shown.sort((a, b) => a.name.localeCompare(b.name));
+  $('libCount').textContent = !userStylesLoaded ? 'Loading…' : q ? `${shown.length} of ${own.length}` : `${own.length} style${own.length === 1 ? '' : 's'}`;
+  const current = styles[styleIndex]?.id;
+  if (!shown.length) {
+    $('libList').replaceChildren(el('li', { className: 'lib-empty', textContent: own.length ? 'No styles match your search.' : 'No styles of your own yet. Import a folder of Yamaha styles, or record a part to make one.' }));
+    return;
+  }
+  $('libList').replaceChildren(...shown.map((s) => {
+    const confirming = pendingRemove?.id === s.id;
+    const b = el('button', { className: confirming ? 'confirm' : 'secondary', textContent: confirming ? 'Press again to remove' : 'Remove' });
+    b.setAttribute('aria-label', confirming ? `Press again to remove ${s.name}` : `Remove ${s.name}`);
+    b.addEventListener('click', () => void pressRemove(s.id));
+    return el('li', { className: s.id === current ? 'current' : '' },
+      el('div', { className: 'lib-text' },
+        el('span', { className: 'name', textContent: s.name, title: s.name }),
+        el('span', { className: 'muted small', textContent: `${s.category} · ${s.timeSignature.join('/')} · ${Math.round(s.tempo)} BPM${s.id === current ? ' · playing now' : ''}` })),
+      b);
+  }));
+}
+$('libSearch').addEventListener('input', renderLibrary);
+
+/** First press asks, second press (within 4 s) removes: a slip of the finger never deletes a style. */
+async function pressRemove(id: string) {
+  if (pendingRemove?.id !== id) {
+    if (pendingRemove) clearTimeout(pendingRemove.timer);
+    pendingRemove = { id, timer: window.setTimeout(() => { pendingRemove = null; renderLibrary(); }, 4000) };
+    renderLibrary();
+    return;
+  }
+  clearTimeout(pendingRemove.timer);
+  pendingRemove = null;
+  const msg = $('importMsg');
+  try {
+    await deleteUserStyle(id);
+    const currentId = styles[styleIndex]?.id;
+    const name = styles.find((s) => s.id === id)?.name ?? id;
+    const i = styles.findIndex((s) => s.id === id);
+    if (i >= 0) styles.splice(i, 1);
+    if (currentId === id) fallBackToBundled();
+    else styleIndex = Math.max(0, styles.findIndex((s) => s.id === currentId));
+    msg.className = 'msg ok';
+    msg.textContent = `Removed "${name}".`;
+  } catch (e) {
+    reportError(e, { step: 'remove-style' });
+    msg.className = 'msg';
+    msg.textContent = `Could not remove it: ${String(e)}`;
+  }
+  renderLibrary();
+}
+
+/** The style playing was removed: switch to the first built-in one. */
+function fallBackToBundled() {
+  const i = Math.max(0, styles.findIndex((s) => BUNDLED.has(s.id)));
+  if (engine) selectStyle(i);
+  else styleIndex = i;
+}
+
+/** Read the library again from this computer (files added or removed outside the app). */
+$('libRefresh').addEventListener('click', async () => {
+  const currentId = styles[styleIndex]?.id;
+  for (let i = styles.length - 1; i >= 0; i--) if (!BUNDLED.has(styles[i]!.id)) styles.splice(i, 1);
+  userStylesLoaded = false;
+  renderLibrary();
+  await loadUserStyles();
+  const i = styles.findIndex((s) => s.id === currentId);
+  if (i >= 0) styleIndex = i;
+  else fallBackToBundled();
+  const msg = $('importMsg');
+  msg.className = 'msg ok';
+  msg.textContent = 'Your styles were read again.';
+  renderLibrary();
 });
 
 // ---------- Updates ----------
@@ -398,8 +525,9 @@ setTimeout(() => void lookForUpdate(false), 15000);
 // ---------- Engine ----------
 
 async function startEngine() {
-  const style = styles[styleIndex];
+  const style = usable(styleIndex) ?? usable(0);
   if (!style) throw new Error('No styles available.');
+  styleIndex = styles.indexOf(style);
   if (!engine) {
     const s = savedSettings();
     engine = new ArrangerEngine(style, {
@@ -422,7 +550,7 @@ async function startEngine() {
     await runEngine(() => engine!);
     engineRunning = true;
   }
-  showStyle(styles[styleIndex]!);
+  showStyle(style);
 }
 
 /** "live drums" for styles with real drummer performances, "draft" for the programmed prototypes. */
@@ -441,12 +569,32 @@ function showStyle(s: Style) {
   $('styleMeta').title = creditOf(s);
 }
 
+/**
+ * Styles are checked in full when first played, not all at startup (hundreds of imported styles
+ * took seconds). Saved styles were checked when they were saved, so this rarely finds anything.
+ */
+const checked = new WeakSet<Style>(styles);
+function usable(i: number): Style | null {
+  const s = styles[i];
+  if (!s) return null;
+  if (checked.has(s)) return s;
+  const r = validateStyle(s);
+  if (!r.ok) {
+    console.warn(`[styles] ${s.id} is damaged and was skipped`, r.errors);
+    return null;
+  }
+  styles[i] = r.style;
+  checked.add(r.style);
+  return r.style;
+}
+
 function selectStyle(i: number) {
-  if (!engine || !styles[i]) return;
+  const style = usable(i);
+  if (!engine || !style) return;
   styleIndex = i;
-  engine.loadStyle(styles[i], rustNow());
-  localStorage.setItem(SAVED_STYLE, styles[i].id);
-  showStyle(styles[i]);
+  engine.loadStyle(style, rustNow());
+  localStorage.setItem(SAVED_STYLE, style.id);
+  showStyle(style);
 }
 
 function selectStyleById(id: string) {
@@ -454,21 +602,43 @@ function selectStyleById(id: string) {
   if (i >= 0) selectStyle(i);
 }
 
-/** The player's own styles (recorded in EkidongoMIDI), stored in the app's data folder. */
+/** Enough of a style to list it in the browser; the full check happens when it is played. */
+function looksLikeStyle(x: unknown): x is Style {
+  const s = x as Partial<Style> | null;
+  return !!s && typeof s.id === 'string' && typeof s.name === 'string' && typeof s.category === 'string' &&
+    typeof s.tempo === 'number' && Array.isArray(s.timeSignature) && Array.isArray(s.parts) && typeof s.sections === 'object';
+}
+
+let userStylesLoaded = false;
+/**
+ * The player's own styles (recorded or imported), from the app's data folder. Loaded in the
+ * background after the screen is up, so a big library never delays starting to play.
+ */
 async function loadUserStyles() {
   try {
     for (const text of await listUserStyles()) {
-      const r = validateStyle(JSON.parse(text));
-      if (!r.ok) { console.warn('[styles] skipped an invalid user style', r.errors); continue; }
-      const i = styles.findIndex((s) => s.id === r.style.id);
-      if (i >= 0) styles[i] = r.style;
-      else styles.push(r.style);
+      let s: unknown;
+      try { s = JSON.parse(text); } catch { continue; }
+      if (!looksLikeStyle(s)) { console.warn('[styles] skipped a damaged user style'); continue; }
+      const i = styles.findIndex((x) => x.id === s.id);
+      if (i >= 0) styles[i] = s;
+      else styles.push(s);
     }
-    styleIndex = Math.max(0, styles.findIndex((s) => s.id === (localStorage.getItem(SAVED_STYLE) ?? 'afrobeat-live')));
   } catch (e) {
     reportError(e, { step: 'load-user-styles' });
   }
+  userStylesLoaded = true;
+  // Back to the player's last style if it is one of theirs, unless the band has already started.
+  const saved = localStorage.getItem(SAVED_STYLE);
+  const i = styles.findIndex((x) => x.id === saved);
+  if (i >= 0 && i !== styleIndex) {
+    if (!engine) styleIndex = i; // not connected yet: the engine will start with it
+    else if (!engine.status(rustNow()).running) selectStyle(i);
+  }
+  if (!$('browser').hidden) renderBrowser();
+  if (!$('settings').hidden) renderLibrary();
 }
+const userStylesReady = loadUserStyles();
 
 const recorder = createRecorder({
   engine: () => engine,
@@ -806,6 +976,8 @@ function recall(reg: Registration) {
   const plan = recallPlan(reg, s, freeze);
   if (plan.styleId) {
     const i = styles.findIndex((x) => x.id === plan.styleId);
+    // Pressed in the first moments after start-up, before the player's own styles have arrived.
+    if (i < 0 && !userStylesLoaded) return void userStylesReady.then(() => recall(reg));
     if (i >= 0) selectStyle(i);
     else console.warn(`[registration] style ${plan.styleId} is no longer installed`);
   }
@@ -1043,7 +1215,7 @@ function render() {
 
 // Development builds only: a handle for automated checks (DevTools); compiled out of releases.
 if (import.meta.env.DEV) {
-  (window as unknown as Record<string, unknown>).__ekidongo = { engine: () => engine, sound: () => sound, status, computerKeys, reloadSound, now: rustNow };
+  (window as unknown as Record<string, unknown>).__ekidongo = { engine: () => engine, sound: () => sound, status, computerKeys, reloadSound, now: rustNow, importStyleFiles };
 }
 
 // ---------- Startup: reconnect to the last keyboard automatically ----------
@@ -1052,7 +1224,6 @@ window.addEventListener('beforeunload', () => void panicNow());
 renderRegs();
 requestAnimationFrame(render);
 void (async () => {
-  await loadUserStyles();
   const ports = await refreshPorts();
   const saved = savedPorts();
   const inputOk = saved && (saved.input === NO_KEYBOARD || ports.inputs.includes(saved.input));
@@ -1062,6 +1233,7 @@ void (async () => {
     if (connectedPort) return;
   }
   void refreshSoundPanel();
+  renderLibrary();
   showPage('settings');
 })();
 

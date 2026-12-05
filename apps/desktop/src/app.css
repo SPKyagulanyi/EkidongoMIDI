@@ -299,3 +299,16 @@ button.mini kbd { margin-left: 6px; }
 .page:has(#qwertyBody:not([hidden]), #chordPad:not([hidden])) .bar { gap: 8px 16px; }
 .page:has(#qwertyBody:not([hidden]), #chordPad:not([hidden])) .reg-grid button,
 .page:has(#qwertyBody:not([hidden]), #chordPad:not([hidden])) .voice-btn { min-height: 50px; }
+
+/* Your styles: the player's library, searchable, with Remove */
+@media (min-width: 760px) { .library-panel { grid-column: span 2; } }
+.lib-head { display: flex; align-items: center; gap: 12px; }
+.lib-head input { flex: 1; min-width: 0; font: inherit; color: var(--text); background: var(--bg); border: 1px solid var(--line); border-radius: 8px; padding: 10px 12px; min-height: 44px; }
+.lib-list { list-style: none; margin: 0; padding: 0 4px 0 0; max-height: 360px; overflow-y: auto; display: flex; flex-direction: column; gap: 6px; scrollbar-color: #3a404d transparent; }
+.lib-list li { display: flex; align-items: center; gap: 12px; padding: 8px 8px 8px 14px; background: var(--bg); border: 1px solid var(--line); border-radius: 10px; }
+.lib-list li.current { border-color: var(--accent); }
+.lib-text { flex: 1; min-width: 0; display: flex; flex-direction: column; }
+.lib-text .name { font-weight: 700; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.lib-list button { min-height: 40px; padding: 0 14px; font-size: 14px; flex: none; }
+.lib-list button.confirm { background: #3a1d20; border-color: #e5534b; color: #ffb3b3; }
+.lib-empty { padding: 14px; color: var(--muted); background: var(--bg); border: 1px dashed var(--line); border-radius: 10px; }

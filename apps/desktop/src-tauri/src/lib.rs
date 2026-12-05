@@ -267,18 +267,21 @@ fn valid_style_id(id: &str) -> bool {
 }
 
 #[tauri::command]
-fn list_user_styles(app: AppHandle) -> Result<Vec<String>, String> {
-    let mut out = Vec::new();
+fn list_user_styles(app: AppHandle) -> Result<tauri::ipc::Response, String> {
+    // One raw block (no JSON-string encoding of 30+ MB): the files separated by the ASCII record
+    // separator, which valid JSON never contains (a JSON text sequence, RFC 7464).
+    let mut out: Vec<u8> = Vec::new();
     for entry in std::fs::read_dir(styles_dir(&app)?).map_err(|e| e.to_string())?.flatten() {
         let p = entry.path();
         let small = entry.metadata().map(|m| m.len() <= MAX_SETUP_FILE).unwrap_or(false);
         if small && p.extension().and_then(|e| e.to_str()) == Some("json") {
-            if let Ok(text) = std::fs::read_to_string(&p) {
-                out.push(text);
+            if let Ok(bytes) = std::fs::read(&p) {
+                out.push(0x1E);
+                out.extend_from_slice(&bytes);
             }
         }
     }
-    Ok(out)
+    Ok(tauri::ipc::Response::new(out))
 }
 
 #[tauri::command]
@@ -302,6 +305,41 @@ fn delete_user_style(app: AppHandle, id: String) -> Result<(), String> {
         std::fs::remove_file(p).map_err(|e| e.to_string())?;
     }
     Ok(())
+}
+
+/// Every Yamaha style file in a folder the player chose, subfolders included (for "Import a folder").
+#[tauri::command]
+fn list_style_files(dir: String) -> Result<Vec<String>, String> {
+    const ALLOWED: [&str; 5] = ["sty", "prs", "sst", "bcs", "fps"];
+    const MAX_FILES: usize = 5000;
+    fn walk(dir: &std::path::Path, depth: usize, out: &mut Vec<String>) {
+        if depth > 8 || out.len() >= MAX_FILES {
+            return;
+        }
+        let Ok(entries) = std::fs::read_dir(dir) else { return };
+        let mut entries: Vec<_> = entries.flatten().collect();
+        entries.sort_by_key(|e| e.path());
+        for e in entries {
+            let p = e.path();
+            if p.is_dir() {
+                walk(&p, depth + 1, out);
+            } else if p
+                .extension()
+                .and_then(|x| x.to_str())
+                .map(|x| ALLOWED.iter().any(|a| x.eq_ignore_ascii_case(a)))
+                .unwrap_or(false)
+            {
+                out.push(p.to_string_lossy().into_owned());
+            }
+        }
+    }
+    let root = std::path::PathBuf::from(dir);
+    if !root.is_dir() {
+        return Err("That is not a folder.".into());
+    }
+    let mut out = Vec::new();
+    walk(&root, 0, &mut out);
+    Ok(out)
 }
 
 /// Read a MIDI or Yamaha style file chosen in an open dialog (part import, style import).
@@ -503,6 +541,7 @@ pub fn run() {
             save_user_style,
             delete_user_style,
             read_midi_file,
+            list_style_files,
             builtin_soundfont_status,
             cancel_soundfont_download,
             download_builtin_soundfont,

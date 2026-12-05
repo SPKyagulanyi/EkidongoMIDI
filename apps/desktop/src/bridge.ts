@@ -22,9 +22,15 @@ export const disconnectPorts = () => invoke<void>('disconnect');
 export const panicNow = () => invoke<void>('panic');
 export const writeSetupFile = (path: string, contents: string) => invoke<void>('write_setup_file', { path, contents });
 export const readSetupFile = (path: string) => invoke<string>('read_setup_file', { path });
-export const listUserStyles = () => invoke<string[]>('list_user_styles');
+/** The player's saved styles as JSON texts (sent as one raw block: far faster than a list of strings). */
+export async function listUserStyles(): Promise<string[]> {
+  const raw = await invoke<ArrayBuffer>('list_user_styles');
+  return new TextDecoder().decode(raw).split('').filter((t) => t.trim() !== '');
+}
 export const saveUserStyle = (id: string, json: string) => invoke<void>('save_user_style', { id, json });
 export const deleteUserStyle = (id: string) => invoke<void>('delete_user_style', { id });
+/** Every Yamaha style file in a folder, subfolders included. */
+export const listStyleFiles = (dir: string) => invoke<string[]>('list_style_files', { dir });
 export const readMidiFile = async (path: string) => new Uint8Array(await invoke<number[]>('read_midi_file', { path }));
 /** Installed, and bytes of an unfinished download that the next download continues from. */
 export const builtinSoundfontStatus = () => invoke<{ installed: boolean; partial: number }>('builtin_soundfont_status');
