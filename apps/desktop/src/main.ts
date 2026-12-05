@@ -1,9 +1,10 @@
 import {
   ArrangerEngine, GM_GROUPS, gmName, noteName,
-  type ChordMode, type EngineCommand, type EngineStatus, type MainId, type Style, type VoiceSlot,
+  type ChordMode, type EngineCommand, type EngineStatus, type MainId, type MasterSettings, type Style, type VoiceSlot,
 } from '@ekidongo/engine';
 import { open as openDialog, save as saveDialog } from '@tauri-apps/plugin-dialog';
 import { connectPorts, disconnectPorts, listPorts, listUserStyles, panicNow, pushThru, readMidiFile, readSetupFile, runEngine, rustNow, saveUserStyle, send, syncClock, writeSetupFile } from './bridge.ts';
+import { createMixer } from './mixer.ts';
 import { createRecorder } from './recorder.ts';
 import { appVersion, initObservability, reportError } from './observability.ts';
 import { checkForUpdate, hasUpdate, installUpdate } from './updates.ts';
@@ -65,12 +66,12 @@ const PAGES: Page[] = ['settings', 'perform', 'mixer', 'voices', 'lists', 'recor
 function showPage(p: Page) {
   if (!$('recorder').hidden && p !== 'recorder') recorder.close();
   for (const id of PAGES) $(id).hidden = id !== p;
-  if (p === 'mixer') renderMixer();
+  if (p === 'mixer') mixer.open();
+  else mixer.close();
   if (p === 'lists') renderLists();
 }
-document.querySelectorAll<HTMLButtonElement>('[data-back]').forEach((b) =>
-  b.addEventListener('click', () => (connectedPort ? showPage('perform') : showPage('settings'))),
-);
+const goBack = () => (connectedPort ? showPage('perform') : showPage('settings'));
+document.querySelectorAll<HTMLButtonElement>('[data-back]').forEach((b) => b.addEventListener('click', goBack));
 $('mixerBtn').addEventListener('click', () => showPage('mixer'));
 $('recordBtn').addEventListener('click', () => {
   if (!engine) return;
@@ -148,7 +149,7 @@ $('connectBtn').addEventListener('click', () => {
 
 // ---------- Settings: playing options ----------
 
-interface SavedSettings { chordMode?: ChordMode; splitPoint?: number; fadeMs?: number; syncStop?: boolean }
+interface SavedSettings { chordMode?: ChordMode; splitPoint?: number; fadeMs?: number; syncStop?: boolean; master?: MasterSettings }
 const savedSettings = (): SavedSettings => {
   try {
     return JSON.parse(localStorage.getItem(SAVED_SETTINGS) ?? '{}');
@@ -159,7 +160,8 @@ const savedSettings = (): SavedSettings => {
 function storeSettings() {
   if (!engine) return;
   const c = engine.settings;
-  localStorage.setItem(SAVED_SETTINGS, JSON.stringify({ chordMode: c.chordMode, splitPoint: c.splitPoint, fadeMs: c.fadeMs, syncStop: c.syncStop }));
+  const saved: SavedSettings = { chordMode: c.chordMode, splitPoint: c.splitPoint, fadeMs: c.fadeMs, syncStop: c.syncStop, master: engine.status(rustNow()).master };
+  localStorage.setItem(SAVED_SETTINGS, JSON.stringify(saved));
 }
 
 const splitSel = $<HTMLSelectElement>('splitPoint');
@@ -311,7 +313,12 @@ async function startEngine() {
       ...(s.fadeMs && { fadeMs: s.fadeMs }),
       ...(s.syncStop !== undefined && { syncStop: s.syncStop }),
     }, rustNow());
-  } else send(engine.panic(rustNow())); // reconnecting: start clean
+    // Master volume and effect types live in the keyboard, so send the saved ones on every start.
+    if (s.master) command({ type: 'master', volume: s.master.volume, reverbType: s.master.reverbType, chorusType: s.master.chorusType });
+  } else {
+    send(engine.panic(rustNow())); // reconnecting: start clean
+    engine.resendMaster(rustNow());
+  }
   await pushThru(engine.settings);
   if (!engineRunning) {
     await runEngine(() => engine!);
@@ -542,32 +549,13 @@ $('layerToggle').addEventListener('click', () => applyConfig({ type: 'config', c
 
 // ---------- Mixer ----------
 
-function renderMixer() {
-  const s = status();
-  if (!s) return;
-  const rows: HTMLElement[] = [];
-  const row = (label: string, role: string, volume: number, onVolume: (v: number) => void, mute?: { muted: boolean; toggle: () => void }) => {
-    const val = el('span', { className: 'val', textContent: String(volume) });
-    const range = el('input', { type: 'range', min: '0', max: '127', value: String(volume) });
-    range.setAttribute('aria-label', `${label} volume`);
-    range.addEventListener('input', () => { val.textContent = range.value; onVolume(Number(range.value)); });
-    const m = el('button', { textContent: mute ? (mute.muted ? 'Muted' : 'Mute') : '—', disabled: !mute });
-    if (mute) {
-      m.setAttribute('aria-pressed', String(mute.muted));
-      m.addEventListener('click', () => { mute.toggle(); renderMixer(); });
-    }
-    rows.push(el('div', { className: 'mix-row' }, el('div', {}, el('div', { textContent: label }), el('div', { className: 'muted small', textContent: role })), m, range, val));
-  };
-  for (const p of s.parts) {
-    row(p.name, `${p.role} part`, p.volume, (v) => command({ type: 'partVolume', part: p.id, volume: v }),
-      { muted: p.muted, toggle: () => command({ type: 'mute', part: p.id, muted: !p.muted }) });
-  }
-  for (const slot of ['right', 'layer', 'left'] as const) {
-    row(`${slot === 'right' ? 'Right hand' : slot === 'layer' ? 'Layer' : 'Left hand'}: ${gmName(s.voices[slot].program)}`, 'your voice',
-      s.voices[slot].volume, (v) => command({ type: 'voice', slot, volume: v }));
-  }
-  $('mixerRows').replaceChildren(...rows);
-}
+const mixer = createMixer({
+  engine: () => engine,
+  currentStyle: () => styles[styleIndex],
+  rustNow,
+  back: goBack,
+  saveMaster: () => storeSettings(),
+});
 
 // ---------- Registrations (bank of 8, Save, Freeze) ----------
 
@@ -709,26 +697,38 @@ $('nextSong').addEventListener('click', () => songStep(1));
 // ---------- Keyboard ----------
 
 document.addEventListener('keydown', (e) => {
-  if (e.target instanceof HTMLSelectElement || e.target instanceof HTMLInputElement) return;
+  // Typing in text, number and list fields never triggers shortcuts (range controls do: see the mixer).
+  if (e.target instanceof HTMLSelectElement || e.target instanceof HTMLTextAreaElement) return;
+  if (e.target instanceof HTMLInputElement && e.target.type !== 'range') return;
   if (!$('browser').hidden) {
     if (e.key === 'Escape') closeBrowser();
     return;
   }
-  if (!engine || $('perform').hidden) return;
+  if (!engine) return;
+  const onMixer = !$('mixer').hidden;
+  if (!onMixer && $('perform').hidden) return;
+  if (onMixer && mixer.key(e)) return void e.preventDefault();
+  if (e.ctrlKey || e.metaKey || e.altKey) return;
   const k = e.key.toLowerCase();
-  const mains: Record<string, MainId> = { a: 'mainA', b: 'mainB', c: 'mainC', d: 'mainD' };
+  // Keys that work on the playing screen and in the mixer alike.
   if (k === ' ') startStop();
-  else if (mains[k]) command({ type: 'main', id: mains[k] });
-  else if (k === 'f') command({ type: 'fill' });
-  else if (k === 'e') command({ type: 'ending', n: 1 });
-  else if (k === 's') openBrowser();
   else if (k >= '1' && k <= String(BANK_SIZE)) pressReg(Number(k) - 1);
   else if (k === 'pagedown') songStep(1);
   else if (k === 'pageup') songStep(-1);
-  else if (k === 'arrowup') setTempo(currentTempo() + 1);
-  else if (k === 'arrowdown') setTempo(currentTempo() - 1);
   else if (k === 'escape') resetSound();
-  else return;
+  else if (onMixer) return;
+  else {
+    // Playing screen only.
+    const mains: Record<string, MainId> = { a: 'mainA', b: 'mainB', c: 'mainC', d: 'mainD' };
+    if (mains[k]) command({ type: 'main', id: mains[k] });
+    else if (k === 'f') command({ type: 'fill' });
+    else if (k === 'e') command({ type: 'ending', n: 1 });
+    else if (k === 's') openBrowser();
+    else if (k === 'x') showPage('mixer');
+    else if (k === 'arrowup') setTempo(currentTempo() + 1);
+    else if (k === 'arrowdown') setTempo(currentTempo() - 1);
+    else return;
+  }
   e.preventDefault();
 });
 
@@ -808,5 +808,3 @@ void (async () => {
   showPage('settings');
 })();
 
-// Keep the mixer in sync while it is open (e.g. a registration recalled with a key).
-setInterval(() => { if (!$('mixer').hidden && document.activeElement?.tagName !== 'INPUT') renderMixer(); }, 1000);

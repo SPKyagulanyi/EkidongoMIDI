@@ -10,5 +10,6 @@ export * from './midi/smf.ts';
 export * from './import/yamaha.ts';
 export * from './play/repitch.ts';
 export * from './play/arrangement.ts';
+export * from './play/mix.ts';
 export * from './play/player.ts';
 export * from './play/engine.ts';

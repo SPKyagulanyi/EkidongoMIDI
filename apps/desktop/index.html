@@ -104,7 +104,7 @@
 
         <div class="row wrap">
           <button id="recordBtn" class="secondary">Record</button>
-          <button id="mixerBtn" class="secondary">Mixer</button>
+          <button id="mixerBtn" class="secondary" title="Mixer (X)">Mixer</button>
           <button id="listsBtn" class="secondary">Set lists</button>
           <button id="settingsBtn" class="pill" aria-label="Settings">
             <span class="dot" aria-hidden="true"></span><span id="portName">Settings</span>
@@ -172,18 +172,52 @@
       </section>
 
       <footer class="muted small keys">
-        Keys: Space start/stop · A–D main · F fill · E ending · S styles · 1–8 registrations · PgUp/PgDn songs · ↑/↓ tempo · Esc reset
+        Keys: Space start/stop · A–D main · F fill · E ending · S styles · X mixer · 1–8 registrations · PgUp/PgDn songs · ↑/↓ tempo · Esc reset
       </footer>
     </main>
 
-    <!-- Mixer -->
-    <main id="mixer" class="page sub" hidden>
-      <header class="bar">
-        <h1>Mixer</h1>
-        <button class="secondary back" data-back>Back to playing</button>
+    <!-- Mixer: channel strips, master, section levels -->
+    <main id="mixer" class="page sub mixer-page" hidden>
+      <header class="bar mix-bar">
+        <div class="mix-title">
+          <h1>Mixer</h1>
+          <p class="muted small">Heard straight away and saved with registrations. Solo is only for listening.</p>
+        </div>
+        <div class="mix-tools">
+          <div id="mixPages" class="segmented" role="group" aria-label="Knobs show"></div>
+          <span class="muted small kbd-hint"><kbd>[</kbd> <kbd>]</kbd></span>
+        </div>
+        <div class="row">
+          <div id="mixSolo" class="solo-bar" role="status" hidden>
+            <span>Solo: <b id="mixSoloNames"></b></span>
+            <button id="mixClearSolo" class="secondary">Clear <kbd>0</kbd></button>
+          </div>
+          <button class="secondary back" data-back>Back to playing <kbd>X</kbd></button>
+        </div>
       </header>
-      <p class="muted small">Volumes are saved with registrations. Muted parts stay silent until you unmute them.</p>
-      <div id="mixerRows" class="mixer"></div>
+
+      <div class="mix-body">
+        <div id="mixConsole" class="console" aria-label="Channels"></div>
+        <aside id="mixMaster" class="master" aria-label="Master"></aside>
+      </div>
+
+      <section class="mix-sections" aria-labelledby="mixSectionsTitle">
+        <h2 id="mixSectionsTitle" class="group-label">Section levels</h2>
+        <div id="mixSections" class="sections-row"></div>
+      </section>
+
+      <footer class="keys-legend muted small" aria-label="Keyboard shortcuts">
+        <span><kbd>&larr;</kbd><kbd>&rarr;</kbd> channel</span>
+        <span><kbd>&uarr;</kbd><kbd>&darr;</kbd> volume</span>
+        <span><kbd>,</kbd><kbd>.</kbd> pan</span>
+        <span><kbd>M</kbd> mute</span>
+        <span><kbd>S</kbd> solo</span>
+        <span><kbd>Shift</kbd> bigger steps</span>
+        <span>Double-click resets</span>
+        <span><kbd>Space</kbd> start/stop</span>
+        <span><kbd>1</kbd>&ndash;<kbd>8</kbd> registrations</span>
+        <span><kbd>Esc</kbd> reset sound</span>
+      </footer>
     </main>
 
     <!-- Voice picker -->

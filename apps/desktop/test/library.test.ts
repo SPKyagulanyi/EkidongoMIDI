@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { ArrangerEngine, compileGridStyle } from '@ekidongo/engine';
-import { capture, emptyLibrary, exportSetups, importSetups, loadLibrary, moveEntry, recallPlan, saveLibrary, step, type Library } from '../src/library.ts';
+import { capture, emptyLibrary, exportSetups, importSetups, loadLibrary, moveEntry, recallPlan, saveLibrary, step, type Library, type Registration } from '../src/library.ts';
 
 const style = compileGridStyle({
   name: 'Lib Test',
@@ -96,5 +96,37 @@ describe('library storage and set lists', () => {
     expect(list.entries.map((e) => e.title)).toEqual(['c', 'a', 'b']);
     moveEntry(list, 0, -1);
     expect(list.entries.map((e) => e.title)).toEqual(['c', 'a', 'b']);
+  });
+});
+
+describe('registrations remember the full mixer', () => {
+  it('round-trips pan, effects, tone, voice mix, section levels and effect types', () => {
+    const e = new ArrangerEngine(style);
+    e.command({ type: 'partMix', part: 'bass', mix: { pan: 20, brightness: 90, release: 30 } }, 0);
+    e.command({ type: 'voice', slot: 'layer', mix: { chorus: 70 } }, 0);
+    e.command({ type: 'sectionLevel', group: 'fill', level: 115 }, 0);
+    e.command({ type: 'master', reverbType: 4, chorusType: 1 }, 0);
+    const reg = capture('Full', e.status(0), 54);
+    expect(reg.partMix?.bass).toMatchObject({ pan: 20, brightness: 90, release: 30 });
+    expect(reg).toMatchObject({ sectionLevels: { fill: 115 }, reverbType: 4, chorusType: 1 });
+
+    const fresh = new ArrangerEngine(style);
+    for (const c of recallPlan(reg, fresh.status(0), false).commands) fresh.command(c, 0);
+    expect(capture('Full', fresh.status(0), 54)).toEqual(reg);
+  });
+
+  it('still recalls registrations saved before the mixer fields existed', () => {
+    const old: Registration = capture('Old', new ArrangerEngine(style).status(0), 54);
+    for (const k of ['partMix', 'voiceMix', 'sectionLevels', 'reverbType', 'chorusType'] as const) delete old[k];
+    const plan = recallPlan(old, new ArrangerEngine(style).status(0), false);
+    expect(plan.commands.some((c) => c.type === 'partMix' || c.type === 'sectionLevel' || c.type === 'master')).toBe(false);
+  });
+
+  it('with Freeze, keeps voice mix with the voices but leaves effect types and section levels alone', () => {
+    const e = new ArrangerEngine(style);
+    e.command({ type: 'master', reverbType: 2 }, 0);
+    const plan = recallPlan(capture('F', e.status(0), 54), new ArrangerEngine(style).status(0), true);
+    expect(plan.commands.map((c) => c.type)).toEqual(['voice', 'voice', 'voice', 'config']);
+    expect(plan.commands[0]).toHaveProperty('mix');
   });
 });

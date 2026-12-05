@@ -12,6 +12,10 @@ import { detectChordWithMode, type ChordMode } from '../chordModes.ts';
 import type { Chord } from '../chords.ts';
 import type { SectionId, Style } from '../style/schema.ts';
 import type { MainId } from './arrangement.ts';
+import {
+  chorusTypeSysex, clamp7, DEFAULT_MASTER, DEFAULT_SECTION_LEVELS, DEFAULT_VOICE_MIX, masterVolumeSysex, MIX_CC, NEUTRAL_TONE,
+  reverbTypeSysex, SECTION_GROUPS, type ChannelMix, type MasterSettings, type MixControl, type SectionGroup,
+} from './mix.ts';
 import { StylePlayer, type MidiEvent } from './player.ts';
 
 export type VoiceSlot = 'right' | 'layer' | 'left';
@@ -84,7 +88,15 @@ export type EngineCommand =
   | { type: 'tempo'; bpm: number }
   | { type: 'mute'; part: string; muted: boolean }
   | { type: 'partVolume'; part: string; volume: number }
-  | { type: 'voice'; slot: VoiceSlot; program?: number; volume?: number }
+  /** Pan, effect sends, tone and envelope for one style part. */
+  | { type: 'partMix'; part: string; mix: Partial<ChannelMix> }
+  /** Hear only the soloed parts (a temporary listening aid: not saved in registrations). */
+  | { type: 'solo'; part: string; soloed: boolean }
+  | { type: 'clearSolo' }
+  | { type: 'sectionLevel'; group: SectionGroup; level: number }
+  /** Whole-keyboard settings; a null effect type leaves the keyboard's own choice alone. */
+  | { type: 'master'; volume?: number; reverbType?: number | null; chorusType?: number | null }
+  | { type: 'voice'; slot: VoiceSlot; program?: number; volume?: number; mix?: Partial<ChannelMix> }
   /** Set the chord directly (on-screen chord pads, tests); same as playing it with the left hand. */
   | { type: 'chord'; chord: Chord }
   | { type: 'config'; config: Partial<Omit<EngineConfig, 'voices'>> };
@@ -107,12 +119,28 @@ export interface EngineStatus {
   chordMode: ChordMode;
   fading: 'in' | 'out' | null;
   muted: string[];
+  soloed: string[];
   /** Sections this style has; the panel dims the others. */
   available: string[];
-  /** Style parts with their current volume, for the mixer. */
-  parts: { id: string; name: string; role: string; volume: number; muted: boolean }[];
+  /** Style parts with their mixer settings; activity is the loudest velocity sounding now (0 = silent). */
+  parts: PartStatus[];
   voices: Record<VoiceSlot, VoiceSetting>;
+  voiceMix: Record<VoiceSlot, ChannelMix>;
   layerOn: boolean;
+  sectionLevels: Record<SectionGroup, number>;
+  master: MasterSettings;
+}
+
+export interface PartStatus {
+  id: string;
+  name: string;
+  role: string;
+  channel: number;
+  volume: number;
+  mix: ChannelMix;
+  muted: boolean;
+  soloed: boolean;
+  activity: number;
 }
 
 interface Fade {
@@ -132,6 +160,12 @@ export class ArrangerEngine {
   private chordDueAt: number | null = null;
   private pending: MidiEvent[] = [];
   private partVolumes = new Map<string, number>();
+  private partMix = new Map<string, Partial<ChannelMix>>();
+  private userMuted = new Set<string>();
+  private soloed = new Set<string>();
+  private voiceMix: Record<VoiceSlot, ChannelMix> = { right: { ...DEFAULT_VOICE_MIX }, layer: { ...DEFAULT_VOICE_MIX }, left: { ...DEFAULT_VOICE_MIX } };
+  private sectionLevels: Record<SectionGroup, number> = { ...DEFAULT_SECTION_LEVELS };
+  private master: MasterSettings = { ...DEFAULT_MASTER };
   private fade: Fade | null = null;
 
   constructor(style: Style, config: Partial<EngineConfig> = {}, now = 0) {
@@ -157,7 +191,38 @@ export class ArrangerEngine {
       { t, data: [0xb0 | ch, 32, 0] },
       { t, data: [0xc0 | ch, v.program] },
       { t, data: [0xb0 | ch, 7, v.volume] },
+      ...this.mixEvents(ch, this.voiceMix[slot], t),
     ];
+  }
+
+  private mixEvents(ch: number, mix: Partial<ChannelMix>, t: number): MidiEvent[] {
+    return (Object.entries(mix) as [MixControl, number][]).map(([k, v]) => ({ t, data: [0xb0 | ch, MIX_CC[k], clamp7(v)] }));
+  }
+
+  private mixOf(partId: string): ChannelMix {
+    const p = this.player.style.parts.find((x) => x.id === partId);
+    return { pan: p?.pan ?? 64, reverb: p?.reverb ?? 40, chorus: p?.chorus ?? 0, ...NEUTRAL_TONE, ...this.partMix.get(partId) };
+  }
+
+  /** A part sounds unless muted, or unless something else is soloed. */
+  private applyMutes(now: number): void {
+    for (const p of this.player.style.parts) {
+      const silent = this.userMuted.has(p.id) || (this.soloed.size > 0 && !this.soloed.has(p.id));
+      if (silent !== this.player.isMuted(p.id)) this.player.setMuted(p.id, silent, now);
+    }
+  }
+
+  private masterEvents(t: number, m: Partial<MasterSettings>): MidiEvent[] {
+    const out: MidiEvent[] = [];
+    if (m.volume !== undefined) out.push({ t, data: masterVolumeSysex(m.volume) });
+    if (m.reverbType != null) out.push(...reverbTypeSysex(m.reverbType).map((data) => ({ t, data })));
+    if (m.chorusType != null) out.push(...chorusTypeSysex(m.chorusType).map((data) => ({ t, data })));
+    return out;
+  }
+
+  /** Send every whole-keyboard setting again (after reconnecting, or a keyboard that was switched off). */
+  resendMaster(now: number): void {
+    this.pending.push(...this.masterEvents(now, this.master));
   }
 
   /** Expression (CC11) on every style channel: used for fades. */
@@ -177,6 +242,10 @@ export class ArrangerEngine {
     this.stopNow(now);
     this.player = new StylePlayer(style);
     this.partVolumes = new Map();
+    this.partMix = new Map();
+    this.userMuted = new Set();
+    this.soloed = new Set();
+    for (const g of SECTION_GROUPS) this.player.setSectionLevel(g, this.sectionLevels[g]);
     this.player.setChord(chord, now);
     this.pending.push(...this.player.setupEvents(now), ...this.expression(now, 127));
   }
@@ -251,7 +320,43 @@ export class ArrangerEngine {
         break;
       case 'unloop': a.setLoop(null); break;
       case 'tempo': p.setTempo(cmd.bpm, now); break;
-      case 'mute': p.setMuted(cmd.part, cmd.muted, now); break;
+      case 'mute':
+        if (!p.style.parts.some((x) => x.id === cmd.part)) break;
+        if (cmd.muted) this.userMuted.add(cmd.part);
+        else this.userMuted.delete(cmd.part);
+        this.applyMutes(now);
+        break;
+      case 'solo':
+        if (!p.style.parts.some((x) => x.id === cmd.part)) break;
+        if (cmd.soloed) this.soloed.add(cmd.part);
+        else this.soloed.delete(cmd.part);
+        this.applyMutes(now);
+        break;
+      case 'clearSolo':
+        this.soloed.clear();
+        this.applyMutes(now);
+        break;
+      case 'partMix': {
+        const part = p.style.parts.find((x) => x.id === cmd.part);
+        if (!part) break;
+        const clean = Object.fromEntries(Object.entries(cmd.mix).filter(([k, v]) => k in MIX_CC && typeof v === 'number').map(([k, v]) => [k, clamp7(v)]));
+        this.partMix.set(part.id, { ...this.partMix.get(part.id), ...clean });
+        this.pending.push(...this.mixEvents(part.channel - 1, clean, now));
+        break;
+      }
+      case 'sectionLevel':
+        this.sectionLevels = { ...this.sectionLevels, [cmd.group]: clamp7(cmd.level) };
+        p.setSectionLevel(cmd.group, this.sectionLevels[cmd.group]);
+        break;
+      case 'master': {
+        const change: Partial<MasterSettings> = {};
+        if (cmd.volume !== undefined) change.volume = clamp7(cmd.volume);
+        if (cmd.reverbType !== undefined) change.reverbType = cmd.reverbType;
+        if (cmd.chorusType !== undefined) change.chorusType = cmd.chorusType;
+        this.master = { ...this.master, ...change };
+        this.pending.push(...this.masterEvents(now, change));
+        break;
+      }
       case 'partVolume': {
         const part = p.style.parts.find((x) => x.id === cmd.part);
         if (!part) break;
@@ -267,7 +372,19 @@ export class ArrangerEngine {
           volume: cmd.volume === undefined ? cur.volume : Math.max(0, Math.min(127, Math.round(cmd.volume))),
         };
         this.config = { ...this.config, voices: { ...this.config.voices, [cmd.slot]: next } };
-        this.pending.push(...this.voiceEvents(cmd.slot, now));
+        const ch = this.channelOf(cmd.slot);
+        if (cmd.program !== undefined && cmd.program !== cur.program) {
+          if (cmd.mix) this.voiceMix = { ...this.voiceMix, [cmd.slot]: { ...this.voiceMix[cmd.slot], ...cmd.mix } };
+          this.pending.push(...this.voiceEvents(cmd.slot, now));
+          break;
+        }
+        // Same sound: send only what changed, so a fader drag never re-sends the program change.
+        if (cmd.volume !== undefined) this.pending.push({ t: now, data: [0xb0 | ch, 7, next.volume] });
+        if (cmd.mix) {
+          const clean = Object.fromEntries(Object.entries(cmd.mix).filter(([k, v]) => k in MIX_CC && typeof v === 'number').map(([k, v]) => [k, clamp7(v)]));
+          this.voiceMix = { ...this.voiceMix, [cmd.slot]: { ...this.voiceMix[cmd.slot], ...clean } };
+          this.pending.push(...this.mixEvents(ch, clean, now));
+        }
         break;
       }
       case 'chord': this.applyChord(cmd.chord, now); break;
@@ -341,6 +458,7 @@ export class ArrangerEngine {
   status(now: number): EngineStatus {
     const { beat, beatsPerBar, snapshot } = this.player.position(now);
     const style = this.player.style;
+    const activity = this.player.activity(now);
     return {
       styleId: style.id,
       styleName: style.name,
@@ -357,15 +475,22 @@ export class ArrangerEngine {
       syncStop: this.config.syncStop,
       chordMode: this.config.chordMode,
       fading: this.fade?.dir ?? null,
-      muted: style.parts.filter((p) => this.player.isMuted(p.id)).map((p) => p.id),
+      muted: style.parts.filter((p) => this.userMuted.has(p.id)).map((p) => p.id),
+      soloed: style.parts.filter((p) => this.soloed.has(p.id)).map((p) => p.id),
       available: Object.keys(style.sections),
       parts: style.parts.map((p) => ({
-        id: p.id, name: p.name, role: p.role,
+        id: p.id, name: p.name, role: p.role, channel: p.channel,
         volume: this.partVolumes.get(p.id) ?? p.volume,
-        muted: this.player.isMuted(p.id),
+        mix: this.mixOf(p.id),
+        muted: this.userMuted.has(p.id),
+        soloed: this.soloed.has(p.id),
+        activity: activity.get(p.id) ?? 0,
       })),
       voices: this.config.voices,
+      voiceMix: this.voiceMix,
       layerOn: this.config.layerOn,
+      sectionLevels: this.sectionLevels,
+      master: this.master,
     };
   }
 }

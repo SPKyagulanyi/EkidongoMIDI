@@ -9,6 +9,7 @@
 import { makeChord, type Chord } from '../chords.ts';
 import { barTicks, type NoteEvent, type Part, type SectionId, type Style } from '../style/schema.ts';
 import { Arrangement, type ArrangementSnapshot } from './arrangement.ts';
+import { DEFAULT_SECTION_LEVELS, MIX_CC, NEUTRAL_TONE, sectionGroup, UNITY_LEVEL, type SectionGroup } from './mix.ts';
 import { repitchNote, type SourceChord } from './repitch.ts';
 
 export interface MidiEvent {
@@ -43,6 +44,7 @@ export class StylePlayer {
   private sounding: Sounding[] = [];
   private immediate: MidiEvent[] = [];
   private readonly muted = new Set<string>();
+  private sectionLevels: Record<SectionGroup, number> = { ...DEFAULT_SECTION_LEVELS };
   readonly style: Style;
 
   constructor(style: Style) {
@@ -87,6 +89,8 @@ export class StylePlayer {
         { t, data: [cc, 10, p.pan] },
         { t, data: [cc, 91, p.reverb] },
         { t, data: [cc, 93, p.chorus] },
+        // Tone and envelope back to "as the sound is", in case an earlier style changed them.
+        ...Object.entries(NEUTRAL_TONE).map(([k, v]) => ({ t, data: [cc, MIX_CC[k as keyof typeof NEUTRAL_TONE], v] })),
       );
     }
     return out;
@@ -136,6 +140,21 @@ export class StylePlayer {
 
   isMuted(partId: string): boolean {
     return this.muted.has(partId);
+  }
+
+  /** Level for a group of sections (100 = as written); scales the velocity of notes from now on. */
+  setSectionLevel(group: SectionGroup, level: number): void {
+    this.sectionLevels[group] = Math.max(0, Math.min(127, Math.round(level)));
+  }
+
+  /** Loudest velocity sounding right now in each part (for the mixer's activity lights). */
+  activity(now: number): Map<string, number> {
+    const out = new Map<string, number>();
+    for (const s of this.sounding) {
+      if (s.onAt > now || s.offAt <= now) continue;
+      out.set(s.part.id, Math.max(out.get(s.part.id) ?? 0, s.vel));
+    }
+    return out;
   }
 
   /** Start on a given section at time `at` (recording, auditioning). */
@@ -208,6 +227,7 @@ export class StylePlayer {
     const bar = snap.barInSection % sec.bars;
     const lo = bar * this.barLen;
     const hi = lo + this.barLen;
+    const level = this.sectionLevels[sectionGroup(snap.section)] / UNITY_LEVEL;
     for (const [partId, events] of Object.entries(sec.phrases)) {
       const part = this.parts.get(partId);
       if (!part || this.muted.has(partId)) continue;
@@ -215,7 +235,7 @@ export class StylePlayer {
         if (e.t < lo || e.t >= hi) continue;
         const time = this.barStart + this.ms(e.t - lo + this.swingTicks(e.t));
         if (time < from || time >= to) continue;
-        this.play(part, e, time, out);
+        this.play(part, level === 1 ? e : { ...e, v: Math.max(1, Math.min(127, Math.round(e.v * level))) }, time, out);
       }
     }
   }

@@ -3,7 +3,7 @@
  * Pure logic + storage; the screens live in main.ts. Modelled on Genos Registration Memory + Freeze,
  * and on Pa5X / MainStage set lists (see the benchmark doc).
  */
-import type { ChordMode, EngineCommand, EngineStatus, MainId, VoiceSetting, VoiceSlot } from '@ekidongo/engine';
+import type { ChannelMix, ChordMode, EngineCommand, EngineStatus, MainId, SectionGroup, VoiceSetting, VoiceSlot } from '@ekidongo/engine';
 
 export interface Registration {
   name: string;
@@ -18,6 +18,13 @@ export interface Registration {
   syncStop: boolean;
   muted: string[];
   partVolumes: Record<string, number>;
+  // Added in 0.2 (optional, so setups saved by older versions still load):
+  /** Pan, effect sends, tone and envelope per style part. */
+  partMix?: Record<string, ChannelMix>;
+  voiceMix?: Record<VoiceSlot, ChannelMix>;
+  sectionLevels?: Record<SectionGroup, number>;
+  reverbType?: number | null;
+  chorusType?: number | null;
 }
 
 export interface SetlistEntry {
@@ -123,6 +130,11 @@ export function capture(name: string, s: EngineStatus, splitPoint: number): Regi
     syncStop: s.syncStop,
     muted: [...s.muted],
     partVolumes: Object.fromEntries(s.parts.map((p) => [p.id, p.volume])),
+    partMix: Object.fromEntries(s.parts.map((p) => [p.id, { ...p.mix }])),
+    voiceMix: structuredClone(s.voiceMix),
+    sectionLevels: { ...s.sectionLevels },
+    reverbType: s.master.reverbType,
+    chorusType: s.master.chorusType,
   };
 }
 
@@ -141,7 +153,7 @@ export interface RecallPlan {
 export function recallPlan(reg: Registration, current: EngineStatus, freeze: boolean): RecallPlan {
   const commands: EngineCommand[] = [];
   for (const slot of ['right', 'layer', 'left'] as const) {
-    commands.push({ type: 'voice', slot, program: reg.voices[slot].program, volume: reg.voices[slot].volume });
+    commands.push({ type: 'voice', slot, program: reg.voices[slot].program, volume: reg.voices[slot].volume, ...(reg.voiceMix && { mix: reg.voiceMix[slot] }) });
   }
   commands.push({
     type: 'config',
@@ -154,6 +166,11 @@ export function recallPlan(reg: Registration, current: EngineStatus, freeze: boo
   for (const [part, volume] of Object.entries(reg.partVolumes)) commands.push({ type: 'partVolume', part, volume });
   const partIds = styleId ? Object.keys(reg.partVolumes) : current.parts.map((p) => p.id);
   for (const part of partIds) commands.push({ type: 'mute', part, muted: reg.muted.includes(part) });
+  for (const [part, mix] of Object.entries(reg.partMix ?? {})) commands.push({ type: 'partMix', part, mix });
+  for (const [group, level] of Object.entries(reg.sectionLevels ?? {})) commands.push({ type: 'sectionLevel', group: group as SectionGroup, level });
+  if (reg.reverbType !== undefined || reg.chorusType !== undefined) {
+    commands.push({ type: 'master', ...(reg.reverbType !== undefined && { reverbType: reg.reverbType }), ...(reg.chorusType !== undefined && { chorusType: reg.chorusType }) });
+  }
   return { styleId, commands };
 }
 
