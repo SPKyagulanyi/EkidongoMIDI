@@ -59,7 +59,7 @@ describe('registrations', () => {
     const reg = capture('X', new ArrangerEngine(style).status(0), 54);
     const plan = recallPlan({ ...reg, styleId: 'other', tempo: 60 }, new ArrangerEngine(style).status(0), true);
     expect(plan.styleId).toBeUndefined();
-    expect(plan.commands.map((c) => c.type)).toEqual(['voice', 'voice', 'voice', 'config']);
+    expect(plan.commands.map((c) => c.type)).toEqual(['voice', 'voice', 'voice', 'config', 'harmony']);
   });
 
   it('asks for a style change when the registration uses another style', () => {
@@ -148,7 +148,32 @@ describe('registrations remember the full mixer', () => {
     const e = new ArrangerEngine(style);
     e.command({ type: 'master', reverbType: 2 }, 0);
     const plan = recallPlan(capture('F', e.status(0), 54), new ArrangerEngine(style).status(0), true);
-    expect(plan.commands.map((c) => c.type)).toEqual(['voice', 'voice', 'voice', 'config']);
+    expect(plan.commands.map((c) => c.type)).toEqual(['voice', 'voice', 'voice', 'config', 'harmony']);
     expect(plan.commands[0]).toHaveProperty('mix');
+  });
+});
+
+describe('song sheets in set lists', () => {
+  it('keeps a good sheet and drops damaged fields on import', async () => {
+    const { cleanSheet } = await import('../src/library.ts');
+    const reg = { styleId: 'x', tempo: 90, voices: {} } as unknown as Registration;
+    expect(cleanSheet({ title: 'A', reg, sheet: '[G]Hi', transpose: 2 })).toEqual({ title: 'A', reg, sheet: '[G]Hi', transpose: 2 });
+    expect(cleanSheet({ title: 'A', reg, sheet: 42 as unknown as string, transpose: 30 })).toEqual({ title: 'A', reg });
+    expect(cleanSheet({ title: 'A', reg, sheet: '   ', transpose: 0 })).toEqual({ title: 'A', reg });
+  });
+});
+
+describe('harmony in registrations', () => {
+  it('is captured, and recalled even with Freeze on; older registrations leave it alone', () => {
+    const e = new ArrangerEngine(style);
+    e.command({ type: 'harmony', harmony: { on: true, type: 'trio', level: 60 } }, 0);
+    const reg = capture('H', e.status(0), 54);
+    expect(reg.harmony).toEqual({ on: true, type: 'trio', level: 60 });
+    const plan = recallPlan(reg, e.status(0), true);
+    expect(plan.commands).toContainEqual({ type: 'harmony', harmony: { on: true, type: 'trio', level: 60 } });
+    const old: Registration = { ...reg };
+    delete old.harmony;
+    expect(recallPlan(old, e.status(0), false).commands.some((c) => c.type === 'harmony')).toBe(false);
+    expect(recallPlan({ ...reg, harmony: { on: true, type: 'nonsense' as never, level: 60 } }, e.status(0), false).commands.some((c) => c.type === 'harmony')).toBe(false);
   });
 });

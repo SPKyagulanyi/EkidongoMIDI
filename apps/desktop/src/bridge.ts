@@ -116,6 +116,10 @@ const valid = (e: MidiEvent) => Number.isFinite(e.t) && e.data.length > 0 && e.d
 let reportedBad = false;
 let reportedFail = 0;
 
+/** Everything on its way to the sound passes these (the performance recorder listens here). */
+const sendTaps: ((events: readonly MidiEvent[]) => void)[] = [];
+export const onSend = (f: (events: readonly MidiEvent[]) => void) => void sendTaps.push(f);
+
 export function send(events: MidiEvent[]): void {
   if (events.length === 0) return;
   if (!events.every(valid)) {
@@ -124,6 +128,7 @@ export function send(events: MidiEvent[]): void {
     events = events.filter(valid);
     if (events.length === 0) return;
   }
+  for (const f of sendTaps) f(events);
   if (sound) return sound.send(events, rustNow());
   invoke('schedule', { events }).catch((e) => {
     console.error('[bridge] schedule failed', e);
@@ -140,9 +145,9 @@ export function send(events: MidiEvent[]): void {
  * Runs the engine against the Rust clock. Returns a stop function. `filter` sees every incoming
  * message first; when it returns true (a learned pedal or key), the engine never gets the message.
  */
-export async function runEngine(getEngine: () => ArrangerEngine, filter: (data: number[]) => boolean = () => false): Promise<() => void> {
+export async function runEngine(getEngine: () => ArrangerEngine, filter: (data: number[], t: number) => boolean = () => false): Promise<() => void> {
   const unlisten: UnlistenFn = await listen<{ t: number; data: number[] }>('midi-in', (e) => {
-    if (filter(e.payload.data)) return;
+    if (filter(e.payload.data, e.payload.t)) return;
     send(getEngine().input(e.payload.data, e.payload.t));
   });
   const timer = setInterval(() => send(getEngine().tick(rustNow())), 10);
@@ -154,3 +159,5 @@ export async function runEngine(getEngine: () => ArrangerEngine, filter: (data: 
     unlisten();
   };
 }
+/** A song sheet file the player chose, as text. */
+export const readSheetFile = (path: string) => invoke<string>('read_sheet_file', { path });

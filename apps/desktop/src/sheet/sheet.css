@@ -1,0 +1,38 @@
+/* Song sheets: chords sit above their syllable. Shared by the strip, the editor and the stage view. */
+
+.sheet-line { display: flex; flex-wrap: wrap; align-items: flex-end; line-height: 1.15; }
+.sheet-line .seg { display: inline-flex; flex-direction: column; white-space: pre; }
+.sheet-line .ch { color: var(--accent); font-weight: 800; font-size: 0.8em; min-height: 1.15em; padding-right: 0.35em; }
+.sheet-line:not(.with-chords) .ch { display: none; }
+.sheet-line.chords-only { gap: 0.9em; }
+.sheet-line.chords-only .ch { font-size: 1em; }
+.sheet-label { color: var(--muted); font-size: 13px; text-transform: uppercase; letter-spacing: 0.08em; margin-top: 6px; }
+.sheet-label.comment { text-transform: none; letter-spacing: 0; font-style: italic; }
+.sheet-gap { height: 0.6em; }
+.sheet-title { font-weight: 700; margin-bottom: 8px; }
+
+/* The strip on the playing screen. */
+.sheet-strip { display: flex; align-items: center; gap: 10px; background: var(--surface); border: 1px solid var(--line); border-radius: 14px; padding: 6px 10px; }
+.sheet-strip > button { min-height: 40px; }
+.sheet-strip .sheet-view { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; overflow: hidden; }
+.sheet-strip .label { font-size: 11px; }
+#sheetNow .sheet-line { font-size: clamp(20px, 2vw, 26px); font-weight: 700; }
+#sheetNext .sheet-line { font-size: clamp(14px, 1.3vw, 17px); color: var(--muted); }
+/* Short windows: only the line being played (the stage view shows more). */
+@media (max-height: 860px) { #sheetNext, .sheet-strip .label { display: none; } }
+#sheetNext .sheet-line .ch { color: color-mix(in oklab, var(--accent) 60%, var(--muted)); }
+
+/* The editor. */
+.sheet-dialog { width: min(1100px, 94vw); max-height: 92vh; background: var(--surface); color: var(--text); border: 1px solid var(--line); border-radius: 16px; padding: 18px 20px; }
+.sheet-dialog::backdrop { background: rgb(0 0 0 / 0.6); }
+.sheet-dialog[open] { display: flex; flex-direction: column; gap: 12px; }
+.sheet-editor { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; min-height: 0; }
+.sheet-editor textarea { font: 15px/1.5 ui-monospace, Consolas, monospace; color: var(--text); background: var(--bg); border: 1px solid var(--line); border-radius: 8px; padding: 10px 12px; min-height: 52vh; resize: vertical; }
+.sheet-preview { background: var(--bg); border: 1px solid var(--line); border-radius: 8px; padding: 10px 14px; overflow: auto; max-height: 60vh; font-size: 17px; }
+.sheet-transpose { display: flex; align-items: center; gap: 8px; }
+.sheet-transpose b { min-width: 2.5em; text-align: center; }
+button.has-sheet { border-color: var(--accent); }
+
+/* Play the song's chord chart (shown when the sheet has bar lines). */
+.chart-play { align-self: center; white-space: nowrap; font-variant-numeric: tabular-nums; }
+.chart-play.on { border-color: var(--accent, #4a8); color: var(--accent, #4a8); }

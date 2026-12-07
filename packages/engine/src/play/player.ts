@@ -49,6 +49,13 @@ export class StylePlayer {
   private readonly muted = new Set<string>();
   private sectionLevels: Record<SectionGroup, number> = { ...DEFAULT_SECTION_LEVELS };
   private velocityGain = new Map<string, number>();
+  /** Bars since the start (0 = the first); the song player counts on it. */
+  private bar = 0;
+  private hookedBar = -1;
+  /** Things due at exact times in the bar (a song's chord changes), oldest first. */
+  private cues: { t: number; run: () => void }[] = [];
+  /** Called once as each bar begins, before any of it is rendered (the song player plans the bar). */
+  onBarLine: ((bar: number, barStart: number, barMs: number, beatsPerBar: number) => void) | null = null;
   readonly style: Style;
 
   constructor(style: Style) {
@@ -171,6 +178,7 @@ export class StylePlayer {
   startSection(at: number, section: SectionId): void {
     if (this.running) return;
     this.arrangement.startSection(section);
+    this.resetBars();
     this.running = true;
     this.barStart = at;
     this.renderedUntil = at;
@@ -180,6 +188,7 @@ export class StylePlayer {
     if (this.running) return;
     this.arrangement.start(intro);
     this.switchTick = null;
+    this.resetBars();
     this.running = true;
     this.barStart = now;
     this.renderedUntil = now;
@@ -201,6 +210,7 @@ export class StylePlayer {
     this.arrangement.requestMain(main);
     this.arrangement.start();
     this.switchTick = null;
+    this.resetBars();
     this.running = true;
     this.barStart = now - barFraction * this.ms(this.barLen);
     this.renderedUntil = now;
@@ -214,7 +224,20 @@ export class StylePlayer {
     for (const p of this.style.parts) out.push({ t: now, data: [0xb0 | (p.channel - 1), 123, 0] });
     if (this.running) this.arrangement.stop();
     this.running = false;
+    this.cues = [];
     return out;
+  }
+
+  private resetBars(): void {
+    this.bar = 0;
+    this.hookedBar = -1;
+    this.cues = [];
+  }
+
+  /** Run `run` at time `t` while rendering: notes from `t` on are rendered after it. */
+  cue(t: number, run: () => void): void {
+    this.cues.push({ t, run });
+    this.cues.sort((a, b) => a.t - b.t);
   }
 
   private get beatsPerBar(): number {
@@ -256,8 +279,20 @@ export class StylePlayer {
   render(horizon: number): MidiEvent[] {
     const out = this.immediate.splice(0);
     while (this.running) {
+      if (this.onBarLine && this.hookedBar !== this.bar) {
+        this.hookedBar = this.bar;
+        this.onBarLine(this.bar, this.barStart, this.ms(this.barLen), this.beatsPerBar);
+      }
       const barEnd = this.barStart + this.ms(this.barLen);
       const to = Math.min(horizon, barEnd);
+      while (this.cues.length && this.cues[0]!.t <= to) {
+        const c = this.cues.shift()!;
+        if (c.t > this.renderedUntil) {
+          this.renderBar(this.renderedUntil, c.t, out);
+          this.renderedUntil = c.t;
+        }
+        c.run();
+      }
       if (this.switchTick !== null) {
         const at = this.barStart + this.ms(this.switchTick);
         if (at <= to) {
@@ -276,9 +311,11 @@ export class StylePlayer {
       if (horizon < barEnd) break;
       const next = this.arrangement.nextBar((s) => this.style.sections[s]?.bars ?? 1);
       this.barStart = barEnd;
+      this.bar++;
       this.switchTick = null;
       if (!next) this.running = false;
     }
+    out.push(...this.immediate.splice(0)); // chord changes made by cues while rendering
     this.flushOffs(horizon, out);
     return out.sort((a, b) => a.t - b.t || offFirst(a, b));
   }

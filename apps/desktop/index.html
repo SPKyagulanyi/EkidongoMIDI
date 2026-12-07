@@ -24,6 +24,11 @@
             <button id="connectBtn" class="primary">Connect</button>
           </div>
           <p id="connectMsg" class="msg" role="status"></p>
+          <label>When another keyboard is plugged in <select id="plugMode">
+            <option value="ask">Ask me</option>
+            <option value="auto">Switch to it (only while the band is stopped)</option>
+            <option value="off">Do nothing</option>
+          </select></label>
           <label>Pedals / controller (optional) <select id="ctlPort"></select></label>
           <p class="muted small">A USB footswitch or pad to run the band with (see Pedals and controllers). It never plays sound.</p>
           <p id="ctlMsg" class="msg" role="status"></p>
@@ -159,9 +164,12 @@
 
         <div class="row wrap">
           <button id="qwertyToggle" class="secondary" aria-pressed="false" title="Play notes and chords from the computer keyboard (M)">Keys <kbd>M</kbd></button>
-          <button id="recordBtn" class="secondary">Record</button>
+          <button id="takeRec" class="secondary" aria-pressed="false" title="Record your performance with the band (R)">● Rec</button>
+          <button id="takesBtn" class="secondary" title="Your recorded takes: play back, save as MIDI or audio">Takes</button>
+          <button id="recordBtn" class="secondary" title="Record or import a part into a style">Record a part</button>
           <button id="mixerBtn" class="secondary" title="Mixer (X)">Mixer</button>
           <button id="listsBtn" class="secondary">Set lists</button>
+          <button id="stageBtn" class="secondary" title="Stage view: chord, section and words in large type (V)">Stage</button>
           <button id="settingsBtn" class="pill" aria-label="Settings">
             <span class="dot" aria-hidden="true"></span><span id="portName">Settings</span>
           </button>
@@ -182,6 +190,17 @@
         <div class="strip-text"><span id="setlistName" class="muted small">—</span><span id="songTitle" class="song">—</span></div>
         <button id="nextSong" class="primary">Next song ›</button>
       </div>
+
+      <section id="sheetStrip" class="sheet-strip" aria-label="Words and chords" hidden>
+        <button id="sheetPrev" class="icon" aria-label="Previous line">‹</button>
+        <div class="sheet-view" aria-live="polite">
+          <div id="sheetHeading" class="label"></div>
+          <div id="sheetNow"></div>
+          <div id="sheetNext"></div>
+        </div>
+        <button id="sheetNextBtn" class="icon" aria-label="Next line">›</button>
+        <button id="chartPlay" class="secondary chart-play" hidden></button>
+      </section>
 
       <section class="info">
         <div class="card chord">
@@ -248,6 +267,8 @@
           <button id="rightVoice" class="voice-btn"><span class="muted small">Right voice</span><span id="rightName" class="vname">—</span></button>
           <button id="layerToggle" class="voice-btn" aria-pressed="false"><span id="layerState" class="muted small">Layer · off</span><span id="layerName" class="vname">—</span></button>
           <button id="layerChange" class="icon" aria-label="Change layer voice">›</button>
+          <button id="harmonyToggle" class="voice-btn" aria-pressed="false" title="Right-hand harmony (H)"><span id="harmonyState" class="muted small">Harmony · off</span><span id="harmonyName" class="vname">Duet</span></button>
+          <button id="harmonyChange" class="icon" aria-label="Choose harmony type and level">›</button>
         </div>
         <div class="regs" role="group" aria-label="Registrations">
           <div id="regButtons" class="reg-grid"></div>
@@ -256,6 +277,15 @@
           <button id="freeze" aria-pressed="false">Freeze</button>
         </div>
       </section>
+
+      <div id="stage" class="stage" role="dialog" aria-label="Stage view" hidden>
+        <div class="stage-bar">
+          <span id="stageWindowMsg" class="msg"></span>
+          <button id="stageWindow" class="secondary" title="Open the stage view in its own window, for a second screen or a projector">On a second screen</button>
+          <button id="stageClose" class="secondary">Close (Esc)</button>
+        </div>
+        <div id="stageBody"></div>
+      </div>
 
       <footer id="keysHelp" class="muted small keys">
         Keys: Space start/stop · A–D main · F fill · E ending · S styles · X mixer · M computer keys · 1–8 registrations · PgUp/PgDn songs · ↑/↓ tempo · Esc reset
@@ -347,6 +377,58 @@
           <p class="muted small">A song remembers the style, tempo, section, voices, mixer and settings you have right now.</p>
         </section>
       </div>
+    </main>
+
+    <dialog id="harmonyDialog" class="harmony-dialog" aria-labelledby="harmonyTitle">
+      <div class="row wrap">
+        <h2 id="harmonyTitle" class="grow">Right-hand harmony</h2>
+        <button id="harmonyOn" aria-pressed="false">Harmony off</button>
+      </div>
+      <p class="muted small">Chord types add notes from your left-hand chord to the top note you play. Rhythm types repeat what you hold, in time with the band.</p>
+      <h3 class="label">Chord</h3>
+      <div id="harmonyChord" class="harmony-grid"></div>
+      <h3 class="label">Rhythm</h3>
+      <div id="harmonyRhythm" class="harmony-grid"></div>
+      <div class="harmony-level">
+        <label for="harmonyLevel">Level</label>
+        <input id="harmonyLevel" type="range" min="0" max="100" step="1" />
+        <b id="harmonyLevelValue">80%</b>
+      </div>
+      <div class="row"><span class="grow"></span><button id="harmonyClose" class="primary">Done</button></div>
+    </dialog>
+
+    <dialog id="sheetDialog" class="sheet-dialog" aria-labelledby="sheetDialogTitle">
+      <div class="row wrap">
+        <h2 id="sheetDialogTitle" class="grow">Words and chords · <span id="sheetSongTitle"></span></h2>
+        <div class="sheet-transpose" role="group" aria-label="Transpose">
+          <span class="muted small">Transpose</span>
+          <button id="sheetDown" class="icon" aria-label="Down a semitone">−</button>
+          <b id="sheetTranspose">0</b>
+          <button id="sheetUp" class="icon" aria-label="Up a semitone">+</button>
+        </div>
+        <button id="sheetLoad" class="secondary">Load a file…</button>
+      </div>
+      <div class="sheet-editor">
+        <textarea id="sheetText" spellcheck="false" aria-label="Words and chords"></textarea>
+        <div id="sheetPreview" class="sheet-preview" aria-label="Preview"></div>
+      </div>
+      <div class="row wrap">
+        <p id="sheetMsg" class="msg grow"></p>
+        <button id="sheetMidi" class="secondary" title="The chord chart (bar lines) played by the loaded style, as a MIDI file">Save backing as MIDI…</button>
+        <button id="sheetCancel" class="secondary">Cancel</button>
+        <button id="sheetSave" class="primary">Save</button>
+      </div>
+    </dialog>
+
+    <!-- Takes: recorded performances -->
+    <main id="takes" class="page sub" hidden>
+      <header class="bar">
+        <h1>Takes</h1>
+        <button class="secondary back" data-back>Back to playing</button>
+      </header>
+      <p class="muted small">Each take keeps everything you played with the band. Save MIDI opens in any music program or keyboard; Save audio makes a WAV with the built-in sound.</p>
+      <p id="takesMsg" class="msg" role="status"></p>
+      <ul id="takeList" class="plain take-list"></ul>
     </main>
 
     <!-- Recorder: record or import parts into a style -->

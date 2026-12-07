@@ -1,0 +1,60 @@
+# Handoff: where the B/C/D roadmap stands (2026-12-07)
+
+Plan and progress: `docs/roadmap-b-c-d.md` (the "Progress" section is kept up to date).
+All of this round is committed (see `git log`). Commit or push only when the user asks.
+
+## Done
+
+| Item | What | Where |
+|---|---|---|
+| Step 0 | main.ts / lib.rs split into one-job modules | `apps/desktop/src/*/`, `src-tauri/src/*.rs` |
+| B1 | Lyrics/chord sheets (ChordPro), chord follow, sheet strip | `packages/engine/src/song/`, `apps/desktop/src/sheet/` |
+| B5 | Stage view, also in a second window | `apps/desktop/src/stage/`, `stage.html`, `src-tauri/src/stage_window.rs` |
+| B2 | Right-hand harmony (11 types, H key, registrations) | `engine/src/play/harmony*.ts`, `desktop/src/harmony/` |
+| B3 | Takes: ● Rec, play back, Save MIDI / Save audio | `engine/src/record/`, `desktop/src/recording/`, `src-tauri/src/recordings.rs` |
+| B3 audio | Records the piano's own USB audio with the take (cpal 0.17, WASAPI) | `src-tauri/src/audio_capture.rs`, `desktop/src/recording/piano-audio.ts` |
+| fix | Stopping take playback flushes the queue and silences (no ringing) | `desktop/src/recording/playback.ts` |
+| D3 | Newly plugged-in keyboard: connect / ask in a banner / switch (setting) | `src-tauri/src/ports.rs`, `desktop/src/connection/new-keyboard*.ts` |
+| C1 | Chord chart → backing track, ▶ Play chart, Save backing as MIDI | `engine/src/song/chart.ts`, `engine/src/play/song-driver.ts`, `engine/src/record/song-take.ts`, `desktop/src/song-player/` |
+
+Skipped at the user's request: B4 (Luganda/Swahili interface), for later.
+
+Checks at the end of the session: 327 TypeScript tests and the Rust tests pass; typecheck, lint and
+clippy are clean. Checked on the FP-30X: take audio (44.1 kHz, peak -2.4 dBFS), stop silences within
+0.25 s, chart chords land on the written beats. D3 was checked only with a simulated plug-in (no second
+keyboard to hand).
+
+## Next, in order
+
+1. **C6 Controller lights**: send note/CC back to the pedals/controller device for each learned action
+   (on = playing, blink = queued). Learned controls live in `desktop/src/controls/`; the controller port
+   in `desktop/src/connection/controller.ts` and `src-tauri/src/controller.rs`.
+2. **C5 Phone remote** (LAN web server in Rust, off by default, QR code + PIN).
+3. **C4** style imports (needs sample files from the user), **C2** audio loops, **C3** VST/CLAP.
+4. D1, D2, D4 need the user (piano sessions, a signing certificate purchase, real footswitch).
+
+## Clean-ups done (7 Dec 2026)
+
+- `apps/desktop/src/mixer.ts` (526) split into `mixer/control.ts`, `mixer/labels.ts`, `mixer/mixer.ts`.
+- `apps/desktop/src/recorder.ts` (402) moved to `styles/recorder/recorder.ts`, with the timed recording
+  pass in `styles/recorder/pass.ts`.
+- `packages/engine/src/play/engine.ts` down to 398 lines: fades in `fade.ts`, voice setup, voice changes and
+  Reset sound in `voice-setup.ts`.
+- `docs/benchmark-arrangers.md` updated to match the app; B4 marked postponed in the roadmap.
+
+Still worth watching: `player.ts` (389) and `engine.ts` (398) are close to the limit, so new engine
+features should go in their own files.
+
+## Working notes
+
+- Run the dev app with DevTools: in `apps/desktop`,
+  `WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS="--remote-debugging-port=9240" pnpm tauri dev`.
+  In dev builds `window.__ekidongo` gives `engine()`, `status()`, `now()` and more.
+- Record the piano's sound for checks: ffmpeg dshow `audio=Line (2- Roland Digital Piano)`, always with
+  `-t`, never kill ffmpeg.
+- cpal must stay on 0.17 (0.18 clashes with midir's alsa-sys).
+- In this Windows shell, backslashes in heredocs and inline Python get mangled: use the Edit tool for
+  strings with backslashes.
+- The app log is `%LOCALAPPDATA%\com.ekidongomidi.desktop\logs\ekidongo.log`; takes and their WAVs are in
+  `%APPDATA%\com.ekidongomidi.desktop\recordings`.
+- The user's take "AFRIC" (`take-20261207-231031`) has piano audio; the earlier one does not.

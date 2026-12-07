@@ -7,6 +7,10 @@ and One Man Band. The goal is to decide what to build next.
 5 Dec 2026. Nothing was installed or played. The screenshots were not viewed, so the UI notes come from how the
 vendors describe their screens. "—" means the vendor pages don't mention the feature. It may still exist.
 
+**Updated 7 Dec 2026:** the EkidongoMIDI column now matches the app as built (it wrongly showed Fade In/Out,
+Hold, Tempo lock, EQ, Full Keyboard, Manual Bass and voice search as missing, and it predates the B/C/D
+roadmap work in `docs/roadmap-b-c-d.md`). Competitor columns are unchanged.
+
 ## 1. The field at a glance
 
 | | Giglad 5 | Stage Arranger 1.1 | Onyx Arranger 2.1 | GroovEmu 1.0 | vArranger 1.19 | One Man Band 12 | **EkidongoMIDI** |
@@ -51,16 +55,16 @@ vendors describe their screens. "—" means the vendor pages don't mention the f
 | Use the keyboard's own sounds | ✔ MIDI engine | ✔ "No Bank / External MIDI" | ✔ | ✘ | ✔ 3 outputs, GS/XG/Ketron modes | ✔ | **✔ main mode, tested on FP-30X** |
 | Change sound per part | — | ✔ sound map (MSB/LSB/PC) | — | — | ✔ | — | ✔ voice browser |
 | Microphone input + effects | — | ✔ Hall/Chorus/Delay/Flanger | ✘ | — | ✔ 3 aux + 1 insert VST | ✘ | ✘ |
-| Master effects | — | **5-band EQ, compressor, meters** | ✘ | REAPER effects | reverb, chorus, VST master effect | — | soft clipper + compressor (safety only) |
+| Master effects | — | **5-band EQ, compressor, meters** | ✘ | REAPER effects | reverb, chorus, VST master effect | — | Low/Mid/High EQ (built-in sound), soft clipper + compressor |
 
 ### 2.3 Chord recognition
 
 | | Giglad | Stage Arr. | Onyx | GroovEmu | vArranger | OMB | **Ekidongo** |
 |---|---|---|---|---|---|---|---|
-| Modes | — | **5** (Fingered, Fingered On Bass, Single Finger, +2) | key/scale harmonizer (not live) | — | Fingered, Single Finger | **7** (Fingered, Single Yamaha, Single Roland, On Bass, Full Keyboard, Guitar, Free Form) | 3 (Fingered, Single, Multi) |
-| Fingered on Bass (slash chords) | — | ✔ | — | — | "Bass to lowest" | ✔ | ✘ |
-| Full-keyboard detection | — | — | — | — | ✔ split or full keyboard | ✔ | ✘ |
-| Manual bass | — | — | — | — | ✔ | bass pedals | ✘ |
+| Modes | — | **5** (Fingered, Fingered On Bass, Single Finger, +2) | key/scale harmonizer (not live) | — | Fingered, Single Finger | **7** (Fingered, Single Yamaha, Single Roland, On Bass, Full Keyboard, Guitar, Free Form) | 5 (Fingered, Fingered On Bass, Single, Multi, Full Keyboard) |
+| Fingered on Bass (slash chords) | — | ✔ | — | — | "Bass to lowest" | ✔ | ✔ |
+| Full-keyboard detection | — | — | — | — | ✔ split or full keyboard | ✔ | ✔ Full Keyboard mode |
+| Manual bass | — | — | — | — | ✔ | bass pedals | ✔ |
 | Chord entry from the computer | — | PC CHORDS | ✔ | — | — | "Chords & notes" key | ✔ on-screen piano and computer keys |
 
 ### 2.4 Arranger controls
@@ -71,9 +75,9 @@ vendors describe their screens. "—" means the vendor pages don't mention the f
 | Break | ✔ | — | — | ✔ |
 | Auto fill | ✔ | ✔ | — | ✔ |
 | Sync Start / Stop | ✔ / ✔ | ✔ / ✔ | — | ✔ / ✔ |
-| Tap tempo, tempo lock | tap | tap + lock | — | tap |
-| Fade in / out | — | ✔ | — | ✘ |
-| Hold / Restart | — | ✔ | — | ✘ |
+| Tap tempo, tempo lock | tap | tap + lock | — | tap + lock |
+| Fade in / out | — | ✔ | — | ✔ |
+| Hold / Restart | — | ✔ | — | Hold (chord memory) ✔; restart ✘ |
 | Queued-section indicator | **NEXT** | — | changes at the bar | ✔ "next" |
 | One-touch voice setups (OTS) | Auto Voice ×4 | — | presets | registrations |
 
@@ -84,16 +88,16 @@ Giglad and GroovEmu list fills and section changes but give no details. Onyx is 
 | | Giglad | Stage Arr. | vArranger | OMB | **Ekidongo** |
 |---|---|---|---|---|---|
 | Right-hand layers | — | 2 (R1/R2 + balance) | **5 right + 3 left**, velocity/key ranges | — | layer + split |
-| Harmony | — | ✘ | ✔ fixed scale or automatic | ✔ Multivoices | ✘ |
+| Harmony | — | ✘ | ✔ fixed scale or automatic | ✔ Multivoices | ✔ 11 types (duet to trill), follows the chord |
 | Mixer | — | 8 parts + R1, R2, MIC; vol, pan, rev, cho, var, EQ, HPF/LPF | drum mixer, ADSR, cutoff | — | **8 parts + pan, reverb, chorus, tone, envelope, solo, section levels** |
-| Auto Mix (balances levels) | — | ✔ | — | — | ✘ (styles differ by up to 10 dB) |
+| Auto Mix (balances levels) | — | ✔ | — | — | ✘ (style volume per style is remembered) |
 | Registrations / setlists | — (bundles) | SAVE CONFIG only | songs + playlists, 20 favourite sounds per song | presets for up to 3600 songs | **✔ registrations + church setlists, export/import** |
-| MIDI learn / controllers | **✔ several controllers, LED feedback** | ✘ | **✔ anything to any MIDI/PC key/joystick, LEDs on 12+ controllers** | ✔ keys and MIDI to actions | keyboard shortcuts only |
-| Footswitch | via MIDI | Sustain invert | via MIDI learn | chord hold | ✘ |
-| Lyrics / score / karaoke | — | ✘ | **✔ MIDI/MP3+CDG karaoke, PDF/JPG scores, two screens** | ✔ karaoke, chord-and-lyric songs | ✘ |
-| MIDI / audio player | — | ✔ MIDI player, play over the top | ✔ MIDI + WAV/MP3/FLAC | ✔ sequencer | ✘ |
-| Recording | — | REC MIDI, REC WAV (paid) | WAV/FLAC/MP3 | MIDI | phrase recorder (for styles) |
-| Chords-to-song | — | ✘ | ✔ "Song chords", Band-in-a-Box import, MIDI export | ✔ chords & lyrics window | ✘ |
+| MIDI learn / controllers | **✔ several controllers, LED feedback** | ✘ | **✔ anything to any MIDI/PC key/joystick, LEDs on 12+ controllers** | ✔ keys and MIDI to actions | ✔ MIDI learn for pedals/pads + keyboard shortcuts (no lights yet) |
+| Footswitch | via MIDI | Sustain invert | via MIDI learn | chord hold | ✔ via MIDI learn (keys and damper never controls) |
+| Lyrics / score / karaoke | — | ✘ | **✔ MIDI/MP3+CDG karaoke, PDF/JPG scores, two screens** | ✔ karaoke, chord-and-lyric songs | ✔ ChordPro words and chords per set-list song, follows the chords played, stage view on a second screen |
+| MIDI / audio player | — | ✔ MIDI player, play over the top | ✔ MIDI + WAV/MP3/FLAC | ✔ sequencer | plays back recorded takes only |
+| Recording | — | REC MIDI, REC WAV (paid) | WAV/FLAC/MP3 | MIDI | ✔ takes: MIDI + the piano's own audio (WAV); phrase recorder for styles |
+| Chords-to-song | — | ✘ | ✔ "Song chords", Band-in-a-Box import, MIDI export | ✔ chords & lyrics window | ✔ chord charts with section marks, any style, MIDI export |
 | Touch / remote control | ✔ touch, remote | — | touch-optimised, TouchOSC | Android JmRemote app | on-screen piano |
 | Interface languages | — | 7-8 | — | — | English only |
 
@@ -126,11 +130,11 @@ What the vendors show and say:
 | One performance screen; the rest is one tap away and comes back with HOME | Stage Arr., vArranger | ✔ perform screen + panels |
 | Panel words from hardware keyboards (MAIN A, ACMP, OTS) | Stage Arr. | partly |
 | Beat lamps, bar counter, queued-section badge | Stage Arr. | ✔ beats + next |
-| Voice browser with categories, search, favourites | Stage Arr. | categories + browser; check search and favourites |
+| Voice browser with categories, search, favourites | Stage Arr. | ✔ categories, search, starred favourites |
 | Plays sound in the first minute with no extra download | none, completely (Stage Arr. needs a bank, Giglad and OMB need VSTs) | ✔ the SoundFont downloads on its own; can make this a selling point |
-| Controller state shown on the hardware (lights) | Giglad, vArranger | ✘ |
-| Second screen / large stage view | vArranger, OMB | ✘ |
-| Translated interface | Stage Arr. | ✘ |
+| Controller state shown on the hardware (lights) | Giglad, vArranger | ✘ (next: roadmap C6) |
+| Second screen / large stage view | vArranger, OMB | ✔ stage view, also in its own window |
+| Translated interface | Stage Arr. | ✘ (Luganda/Swahili postponed) |
 
 ## 4. Where we lead
 
@@ -149,6 +153,9 @@ What the vendors show and say:
 
 ## 5. Gaps, in order of priority
 
+Status on 7 Dec 2026: done: 1, 2, 4, 5, 6, 7, 8, 10. Open: 3 (Auto Mix), 9 (postponed), 11 to 14 (roadmap C2 to
+C5). Also built since: switching to a newly plugged-in keyboard.
+
 **A. Musician basics that are cheap to build and that players expect** (every serious competitor has them):
 1. **Footswitch and MIDI learn.** Start/stop, next section, fill and break from a pedal or pad. vArranger and
    Giglad treat this as essential, and a church player has both hands busy.
@@ -156,8 +163,8 @@ What the vendors show and say:
    use it a lot.
 3. **Auto Mix / even loudness between styles.** Already on our list (Bakisimba is about 10 dB quieter). Stage
    Arranger shows how to do it: a starting balance, cleared by any manual change.
-4. **Fade in / fade out, Hold, Tempo lock** (vArranger).
-5. **Master EQ** on the built-in sound (Stage Arranger has 5 bands). It helps in rooms with poor speakers.
+4. **Fade in / fade out, Hold, Tempo lock** (vArranger). *Done.*
+5. **Master EQ** on the built-in sound (Stage Arranger has 5 bands). It helps in rooms with poor speakers. *Done (3 bands).*
 
 **B. Things that matter for church use:**
 6. **Lyrics and chord sheet in a setlist entry.** Show the words or chords for the current song: a text or PDF
@@ -185,10 +192,9 @@ Arranger), and encrypted bundles.
 
 ## 6. Suggested next steps
 
-1. Footswitch + MIDI learn (A1). Can be tested on the FP-30X with its pedal jacks, if the piano sends them over
-   USB.
-2. Fingered On Bass (A2) and Auto Mix (A3). Small engine and mixer changes that can be tested offline.
-3. Lyrics/chord sheet per setlist entry (B6). It makes setlists unique for church use.
+The order now lives in `docs/roadmap-b-c-d.md` and `docs/handoff.md`: controller lights (C6), then the phone
+remote (C5), style imports (C4, needs sample files), audio loops (C2) and plugin hosting (C3). Auto Mix (A3) is
+still open.
 
 ## Sources
 

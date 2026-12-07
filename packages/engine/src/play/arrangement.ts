@@ -138,6 +138,17 @@ export class Arrangement {
     this.queue = e ? [e] : ['__stop' as SectionId];
   }
 
+  /** Stop at the next bar line (after the section playing, unless it is a Main). */
+  requestStop(): void {
+    if (this.running && !this.queue.some((s) => s.startsWith('ending'))) this.queue = ['__stop' as SectionId];
+  }
+
+  /** The next bar plays this Main, with no fill before it (a song chart asks for fills itself). */
+  requestMainNow(id: MainId): void {
+    if (!this.running) return this.requestMain(id);
+    this.queue = [this.resolveMain(id)];
+  }
+
   /**
    * Advance one bar. Returns the section to play in the new bar, or null when playback ends.
    * `barsOf` gives each section's length in bars.

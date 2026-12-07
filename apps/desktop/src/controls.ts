@@ -21,6 +21,7 @@ export type ControlDevice = 'keyboard' | 'controller';
 export const CONTROL_ACTIONS = [
   'startStop', 'syncStart', 'acmp', 'nextMain', 'prevMain', 'fill', 'break', 'intro', 'ending',
   'mainA', 'mainB', 'mainC', 'mainD', 'tapTempo', 'fade', 'nextSong', 'prevSong', 'reset',
+  'sheetNext', 'sheetPrev', 'stageView', 'harmony', 'record', 'chart',
 ] as const;
 export type ControlAction = (typeof CONTROL_ACTIONS)[number];
 
@@ -43,6 +44,12 @@ export const ACTION_NAMES: Record<ControlAction, string> = {
   nextSong: 'Next song',
   prevSong: 'Previous song',
   reset: 'Reset sound',
+  sheetNext: 'Sheet: next line',
+  sheetPrev: 'Sheet: previous line',
+  stageView: 'Stage view on / off',
+  harmony: 'Harmony on / off',
+  record: 'Record a take: start / stop',
+  chart: 'Play the song chart: start / stop',
 };
 
 export type ControlKind = 'cc' | 'note' | 'pc';

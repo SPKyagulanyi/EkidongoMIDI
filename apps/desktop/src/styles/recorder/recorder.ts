@@ -6,14 +6,14 @@
  * style's source chord (C major 7), the whole keyboard plays the part's own sound (the Rust
  * pass-through is pointed at the part's channel), and every note is captured with its exact time.
  */
-import { listen, type UnlistenFn } from '@tauri-apps/api/event';
 import { open as openDialog, save as saveDialog } from '@tauri-apps/plugin-dialog';
 import {
   addPart, barTicks, captureToPhrase, emptyStyle, GM_VOICES, makeChord, parseSmf, phraseFromMidi, quantize,
   SECTION_IDS, setSectionBars, validateStyle, writePhrase,
-  type ArrangerEngine, type MidiEvent, type NoteEvent, type Part, type SectionId, type Style, type TimedMessage,
+  type ArrangerEngine, type MidiEvent, type NoteEvent, type Part, type SectionId, type Style,
 } from '@ekidongo/engine';
-import { readMidiFile, saveUserStyle, writeSetupFile } from './bridge.ts';
+import { readMidiFile, saveUserStyle, writeSetupFile } from '../../bridge.ts';
+import { startPass } from './pass.ts';
 
 export interface RecorderContext {
   engine(): ArrangerEngine | null;
@@ -176,73 +176,32 @@ export function createRecorder(ctx: RecorderContext) {
     const beatsPerBar = eng.status(ctx.rustNow()).beatsPerBar;
     const ticks = barTicks(working);
     const barMs = (ticks * 60000) / (tempo * working.ppq);
-    const beatMs = barMs / beatsPerBar;
     const countIn = $<HTMLInputElement>('recCountIn').checked;
     const metronome = $<HTMLInputElement>('recClick').checked;
 
-    // Hear the part being recorded on its own channel, from the whole keyboard.
-    const prev = { splitEnabled: eng.settings.splitEnabled, rightChannel: eng.settings.rightChannel };
-    if (mode === 'replace') eng.command({ type: 'mute', part: part.id, muted: true }, ctx.rustNow());
-    eng.command({ type: 'config', config: { splitEnabled: false, rightChannel: part.channel } }, ctx.rustNow());
-    await ctx.pushThru();
-
-    const t0 = ctx.rustNow() + 200 + (countIn ? barMs : 0);
-    const end = t0 + bars * barMs;
-    const clicks: MidiEvent[] = [];
-    const click = (t: number, accent: boolean) => {
-      const n = accent ? 76 : 77;
-      clicks.push({ t, data: [0x99, n, accent ? 120 : 85] }, { t: t + 40, data: [0x89, n, 0] });
-    };
-    if (countIn) for (let b = 0; b < beatsPerBar; b++) click(t0 - barMs + b * beatMs, b === 0);
-    if (metronome) for (let b = 0; b < bars * beatsPerBar; b++) click(t0 + b * beatMs, b % beatsPerBar === 0);
-    ctx.send(clicks);
-    eng.command({ type: 'loop', section, at: t0 }, ctx.rustNow());
-
-    const messages: TimedMessage[] = [];
-    const unlisten: UnlistenFn = await listen<{ t: number; data: number[] }>('midi-in', (e) => {
-      const k = (e.payload.data[0] ?? 0) & 0xf0;
-      if (k === 0x80 || k === 0x90) messages.push({ t: e.payload.t, data: e.payload.data });
+    const pass = await startPass({
+      engine: eng, rustNow: ctx.rustNow, send: ctx.send, pushThru: ctx.pushThru, section, bars, part, replace: mode === 'replace',
+      barMs, beatsPerBar, countIn, metronome, say: status,
     });
     busy = true;
     take = null;
+    finishRecording = (cancel) => { if (cancel) pass.cancel(); };
     render();
-
-    let done = false;
-    const timer = setInterval(() => {
-      const now = ctx.rustNow();
-      if (now < t0) status(`Count-in… ${Math.ceil((t0 - now) / beatMs)}`);
-      else if (now < end) status(`Recording: bar ${Math.floor((now - t0) / barMs) + 1} of ${bars}`);
-      else finish(false);
-    }, 40);
-
-    const finish = (cancel: boolean) => {
-      if (done) return;
-      done = true;
-      clearInterval(timer);
-      unlisten();
-      const now = ctx.rustNow();
-      eng.command({ type: 'stop' }, now);
-      eng.command({ type: 'unloop' }, now);
-      if (mode === 'replace') eng.command({ type: 'mute', part: part.id, muted: false }, now);
-      eng.command({ type: 'config', config: prev }, now);
-      void ctx.pushThru();
-      busy = false;
-      finishRecording = null;
-      if (cancel) {
-        status('Recording cancelled.');
-      } else {
-        let phrase = captureToPhrase(messages, { startMs: t0, tempo, lengthTicks: bars * ticks });
-        const grid = Number(sel('recQuantize').value);
-        if (grid > 0) phrase = quantize(phrase, grid, Number(sel('recStrength').value));
-        take = { section, partId: part.id, phrase, mode };
-        status(phrase.length
-          ? `Recorded ${phrase.length} notes. Press ▶ to hear the section as it was, then keep or discard this take.`
-          : 'No notes were recorded. Is the keyboard connected? Try again.');
-        if (!phrase.length) take = null;
-      }
-      render();
-    };
-    finishRecording = finish;
+    const messages = await pass.finished;
+    busy = false;
+    finishRecording = null;
+    if (!messages) {
+      status('Recording cancelled.');
+    } else {
+      let phrase = captureToPhrase(messages, { startMs: pass.t0, tempo, lengthTicks: bars * ticks });
+      const grid = Number(sel('recQuantize').value);
+      if (grid > 0) phrase = quantize(phrase, grid, Number(sel('recStrength').value));
+      take = phrase.length ? { section, partId: part.id, phrase, mode } : null;
+      status(phrase.length
+        ? `Recorded ${phrase.length} notes. Press ▶ to hear the section as it was, then keep or discard this take.`
+        : 'No notes were recorded. Is the keyboard connected? Try again.');
+    }
+    render();
   }
 
   function play() {

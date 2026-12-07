@@ -1,0 +1,7 @@
+{
+  "$schema": "../gen/schemas/desktop-schema.json",
+  "identifier": "stage",
+  "description": "Stage window: only listens to what the main window sends, and can go full screen",
+  "windows": ["stage"],
+  "permissions": ["core:event:default", "core:window:allow-set-fullscreen", "core:window:allow-is-fullscreen"]
+}

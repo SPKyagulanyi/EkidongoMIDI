@@ -230,6 +230,9 @@ importers:
       '@tauri-apps/plugin-updater':
         specifier: ^2.14.1
         version: 2.14.1
+      spessasynth_core:
+        specifier: 4.4.15
+        version: 4.4.15
       spessasynth_lib:
         specifier: 4.4.12
         version: 4.4.12

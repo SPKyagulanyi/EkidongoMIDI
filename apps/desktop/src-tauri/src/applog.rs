@@ -71,3 +71,27 @@ fn timestamp() -> String {
     let d = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap_or_default();
     format!("{}.{:03} UTC", d.as_secs(), d.subsec_millis())
 }
+
+/// A line from the window for the log ("info", "warn" or "error").
+#[tauri::command]
+pub fn log_event(level: String, message: String) {
+    let level = match level.as_str() {
+        "warn" => "WARN",
+        "error" => "ERROR",
+        _ => "INFO",
+    };
+    write(level, &format!("[window] {message}"));
+}
+
+/// Show the log folder in Explorer (to send the log to whoever helps you).
+#[tauri::command]
+pub fn open_log_folder() -> Result<(), String> {
+    let dir = dir().ok_or("The log is not open.")?;
+    #[cfg(windows)]
+    {
+        std::process::Command::new("explorer.exe").arg(dir).spawn().map_err(|e| e.to_string())?;
+    }
+    #[cfg(not(windows))]
+    let _ = dir;
+    Ok(())
+}

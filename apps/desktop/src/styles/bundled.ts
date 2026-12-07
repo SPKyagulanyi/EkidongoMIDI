@@ -1,7 +1,7 @@
 /** Loads and validates the bundled style library at startup. */
 import { validateStyle, type Style } from '@ekidongo/engine';
 
-const files = import.meta.glob(['../../../packages/styles/live/*.json', '../../../packages/styles/prototype/*.json'], {
+const files = import.meta.glob(['../../../../packages/styles/live/*.json', '../../../../packages/styles/prototype/*.json'], {
   eager: true,
   import: 'default',
 });

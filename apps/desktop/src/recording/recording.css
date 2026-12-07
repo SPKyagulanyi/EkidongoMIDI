@@ -1,0 +1,9 @@
+/* Performance recording: the ● Rec button and the Takes page. */
+#takeRec.recording { color: #fff; background: #c93c37; border-color: #e5534b; font-variant-numeric: tabular-nums; }
+.take-list { display: flex; flex-direction: column; gap: 10px; }
+.take { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px; background: var(--surface); border: 1px solid var(--line); border-radius: 14px; padding: 10px 12px; }
+.take-name { display: flex; align-items: center; gap: 12px; flex: 1 1 360px; min-width: 0; }
+.take-name input { min-width: 0; font-weight: 700; }
+.take-time { font-variant-numeric: tabular-nums; white-space: nowrap; }
+.take-list .take-actions { display: flex; flex-wrap: wrap; gap: 8px; }
+.take-list button { width: auto; text-align: center; }

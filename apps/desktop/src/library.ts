@@ -1,9 +1,10 @@
 /**
  * Registrations (saved setups, one press to recall) and set lists, stored on this computer.
- * Pure logic + storage; the screens live in main.ts. Modelled on Genos Registration Memory + Freeze,
+ * Pure logic + storage; the screens live in registrations/ and setlists/. Modelled on Genos Registration Memory + Freeze,
  * and on Pa5X / MainStage set lists (see the benchmark doc).
  */
-import type { ChannelMix, ChordMode, EngineCommand, EngineStatus, MainId, SectionGroup, VoiceSetting, VoiceSlot } from '@ekidongo/engine';
+import { DEFAULT_HARMONY, isHarmonyType } from '@ekidongo/engine';
+import type { ChannelMix, ChordMode, EngineCommand, EngineStatus, HarmonySettings, MainId, SectionGroup, VoiceSetting, VoiceSlot } from '@ekidongo/engine';
 
 export interface Registration {
   name: string;
@@ -27,11 +28,28 @@ export interface Registration {
   chorusType?: number | null;
   /** ACMP on or off (added later; older registrations leave it as it is). */
   accompaniment?: boolean;
+  /** Right-hand harmony (added later; older registrations leave it as it is). */
+  harmony?: HarmonySettings;
 }
 
 export interface SetlistEntry {
   title: string;
   reg: Registration;
+  /** Lyrics and chords in ChordPro (added later; optional, so older setups still load). */
+  sheet?: string;
+  /** Semitones the sheet's chords are shown moved by (-11 to 11). */
+  transpose?: number;
+}
+
+/** Longest sheet kept (a long hymn is a few kB). */
+export const MAX_SHEET_CHARS = 100_000;
+
+/** A song's sheet fields as they may be stored: anything damaged is dropped, never kept. */
+export function cleanSheet(e: SetlistEntry): SetlistEntry {
+  const out: SetlistEntry = { title: e.title, reg: e.reg };
+  if (typeof e.sheet === 'string' && e.sheet.trim() && e.sheet.length <= MAX_SHEET_CHARS) out.sheet = e.sheet;
+  if (Number.isInteger(e.transpose) && e.transpose !== 0 && Math.abs(e.transpose!) <= 11) out.transpose = e.transpose;
+  return out;
 }
 
 export interface Setlist {
@@ -105,6 +123,7 @@ export function importSetups(lib: Library, text: string): { buttons: number; lis
     (l): l is Setlist => typeof l?.id === 'string' && typeof l.name === 'string' && Array.isArray(l.entries) && l.entries.every((e) => isRegistration(e?.reg)),
   );
   lib.bank = bank;
+  for (const l of lists) l.entries = l.entries.map(cleanSheet);
   for (const l of lists) {
     const i = lib.setlists.findIndex((x) => x.id === l.id);
     if (i >= 0) lib.setlists[i] = l;
@@ -138,6 +157,7 @@ export function capture(name: string, s: EngineStatus, splitPoint: number): Regi
     reverbType: s.master.reverbType,
     chorusType: s.master.chorusType,
     accompaniment: s.accompaniment,
+    harmony: { ...s.harmony },
   };
 }
 
@@ -164,6 +184,11 @@ export function recallPlan(reg: Registration, current: EngineStatus, freeze: boo
     type: 'config',
     config: { layerOn: reg.layerOn, splitPoint: reg.splitPoint, chordMode: reg.chordMode, syncStop: reg.syncStop },
   });
+  // Harmony belongs with the voices, so Freeze (which keeps the accompaniment) still recalls it.
+  if (reg.harmony && isHarmonyType(reg.harmony.type)) {
+    const level = Number.isFinite(reg.harmony.level) ? reg.harmony.level : DEFAULT_HARMONY.level;
+    commands.push({ type: 'harmony', harmony: { on: reg.harmony.on === true, type: reg.harmony.type, level } });
+  }
   if (freeze) return { commands };
   if (reg.accompaniment !== undefined) commands.push({ type: 'config', config: { accompaniment: reg.accompaniment } });
 

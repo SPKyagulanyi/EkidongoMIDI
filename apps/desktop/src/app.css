@@ -111,8 +111,8 @@ input[type='text'] { font: inherit; color: var(--text); background: var(--bg); b
 /* Dock: voices + registrations */
 .dock { display: flex; flex-wrap: wrap; gap: 16px; align-items: stretch; }
 .voices, .regs { display: flex; gap: 8px; align-items: stretch; background: var(--surface); border: 1px solid var(--line); border-radius: 14px; padding: 8px; }
-.voices { flex: 1 1 360px; }
-.regs { flex: 2 1 480px; }
+.voices { flex: 1 1 560px; min-width: 0; }
+.regs { flex: 2 1 640px; min-width: 0; }
 .voice-btn { flex: 1; display: flex; flex-direction: column; justify-content: center; align-items: flex-start; min-height: 60px; min-width: 0; text-align: left; }
 .vname { font-weight: 700; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 100%; }
 .reg-grid { flex: 1; display: grid; grid-template-columns: repeat(8, minmax(0, 1fr)); gap: 6px; }
