@@ -4,6 +4,7 @@
  */
 import * as Sentry from '@sentry/browser';
 import pkg from '../package.json';
+import { logEvent } from './bridge.ts';
 
 const dsn: string | undefined = import.meta.env.VITE_SENTRY_DSN;
 
@@ -18,9 +19,10 @@ export function initObservability(): void {
   });
 }
 
-/** Log locally and, when enabled, report with optional context. */
+/** Log locally (console and the log file) and, when enabled, report with optional context. */
 export function reportError(error: unknown, context?: Record<string, unknown>): void {
   console.error(error);
+  logEvent('error', `${String(error)}${context ? ` ${JSON.stringify(context)}` : ''}`);
   if (dsn) Sentry.captureException(error, context ? { extra: context } : undefined);
 }
 

@@ -7,7 +7,9 @@ import { listen } from '@tauri-apps/api/event';
 import {
   builtinSoundfontStatus, cancelSoundfontDownload, defaultAudioOutput, openSoundSettings, connectPorts, deleteUserStyle, listStyleFiles, disconnectPorts, downloadBuiltinSoundfont, listPorts, listUserStyles, panicNow, pushThru,
   readMidiFile, readSetupFile, readSoundfont, runEngine, rustNow, saveUserStyle, send, setConsumed, connectController, setSound, syncClock, writeSetupFile,
+  logEvent, onMidiHealth, openLogFolder, recoveryResult, restartMidiService, type MidiHealth,
 } from './bridge.ts';
+import { relaunch } from '@tauri-apps/plugin-process';
 import { BuiltinSound, EQ_BANDS, FLAT_EQ, type EqSettings } from './sound.ts';
 import { createComputerKeys } from './computer-keys.ts';
 import { createMixer } from './mixer.ts';
@@ -230,7 +232,32 @@ const wake = () => sound?.resume();
 document.addEventListener('pointerdown', wake, true);
 document.addEventListener('keydown', wake, true);
 
-async function connect(input: string, output: string) {
+/**
+ * `auto`: a reconnect after the keyboard dropped out. The band keeps playing (it never stopped
+ * keeping time) and the page stays where the player is. Returns true when connected.
+ */
+/**
+ * Connects run one at a time. Opening and closing a port twice in quick succession can hang Windows'
+ * MIDI service (seen 2026-12-07: a second connect 7 ms after a reconnect left it stuck until the
+ * service restarted), so a request for the same devices just after a connect is skipped.
+ */
+let connectQueue: Promise<unknown> = Promise.resolve();
+let lastConnect = { input: '', output: '', at: 0 };
+const SAME_CONNECT_MS = 3000;
+function connect(input: string, output: string, opts: { auto?: boolean } = {}): Promise<boolean> {
+  const run = connectQueue.then(() => {
+    const fresh = input === lastConnect.input && output === lastConnect.output && performance.now() - lastConnect.at < SAME_CONNECT_MS;
+    if (fresh && connectedPort && health === 'ok') {
+      logEvent('info', 'connect skipped: just connected to the same devices');
+      return true;
+    }
+    return connectNow(input, output, opts);
+  });
+  connectQueue = run.catch(() => undefined);
+  return run;
+}
+
+async function connectNow(input: string, output: string, opts: { auto?: boolean }): Promise<boolean> {
   const msg = $('connectMsg');
   msg.className = 'msg';
   msg.textContent = 'Connecting…';
@@ -243,7 +270,7 @@ async function connect(input: string, output: string) {
     // sound off, so the player hears the computer alone, not every key twice.
     if (input === controllerPort) await useController(NO_CONTROLLER); // one device can't be both
     const keyboardOut = builtin && input !== NO_KEYBOARD && (await listPorts()).outputs.includes(input) ? input : null;
-    await connectPorts(input === NO_KEYBOARD ? null : input, builtin ? null : output, keyboardOut);
+    connectionId = await connectPorts(input === NO_KEYBOARD ? null : input, builtin ? null : output, keyboardOut);
     const { rttMs } = await syncClock();
     console.info(`[clock] synced, round trip ${rttMs.toFixed(2)} ms`);
     localStorage.setItem(SAVED_PORTS, JSON.stringify({ input, output }));
@@ -251,16 +278,175 @@ async function connect(input: string, output: string) {
     noKeyboard = input === NO_KEYBOARD;
     msg.className = 'msg ok';
     msg.textContent = `Connected to ${connectedPort}.`;
-    await startEngine();
+    await startEngine({ keepPlaying: opts.auto === true });
     computerKeys.setOn(noKeyboard); // with no keyboard, the computer keys are the keyboard
     if (!hasUpdate()) $('portName').textContent = connectedPort;
     void refreshSoundPanel();
-    showPage('perform');
+    if (!opts.auto) showPage('perform');
+    setHealth('ok');
+    lastConnect = { input, output, at: performance.now() };
+    return true;
   } catch (e) {
-    reportError(e, { step: 'connect' });
+    reportError(e, { step: opts.auto ? 'auto-reconnect' : 'connect' });
     msg.textContent = String(e);
+    return false;
   }
 }
+
+// ---------- Keyboard connection health: notice a dropout, reconnect, recover ----------
+
+/**
+ * A USB keyboard can drop out mid-song (a loose cable, a charger plugged in). Rust reports it
+ * ("midi-health"): the port left Windows' list, or sending to it fails. The app then reconnects by
+ * itself as soon as the keyboard is back. If that does not bring the sound back (Windows' MIDI service
+ * can keep failing a program after a dropout, until the program or the service restarts), it offers
+ * to restart Windows' MIDI service or the app. Everything is written to the log.
+ */
+type Health = 'ok' | 'lost' | 'reconnecting' | 'stuck' | 'fixing';
+let health: Health = 'ok';
+let connectionId = 0;
+let reconnecting = false;
+let lastAutoReconnect = 0;
+/** Ends the reconnect loop's wait early (the keyboard is back). */
+let wakeReconnect: (() => void) | null = null;
+/** A send failure this soon after reconnecting means reconnecting did not help. */
+const RECOVERY_WINDOW_MS = 20000;
+const HEALTH_TEXT: Record<Health, string> = {
+  ok: '',
+  lost: 'Keyboard connection lost. It reconnects by itself when the keyboard is back.',
+  reconnecting: 'Reconnecting to the keyboard…',
+  stuck: 'The keyboard is plugged in, but EkidongoMIDI can\'t reach it. Restart EkidongoMIDI: it reconnects and the band carries on.',
+  fixing: 'EkidongoMIDI closes, Windows restarts its MIDI service (allow it when Windows asks), then EkidongoMIDI opens again by itself…',
+};
+
+function setHealth(h: Health, note = ''): void {
+  health = h;
+  const banner = $('connBanner');
+  banner.hidden = h === 'ok' && !note;
+  banner.classList.toggle('good', h === 'ok');
+  $('connText').textContent = note || HEALTH_TEXT[h];
+  $('connActions').hidden = h !== 'stuck';
+  // Off the playing page (e.g. at startup), the same advice shows under the recovery buttons.
+  if (h === 'stuck') { $('fixMsg').className = 'msg'; $('fixMsg').textContent = note || HEALTH_TEXT.stuck; }
+  $('settingsBtn').classList.toggle('lost', h !== 'ok');
+  if (h === 'ok' && note) setTimeout(() => { if (health === 'ok') $('connBanner').hidden = true; }, 5000);
+}
+
+const savedKeyboardPresent = (ports: { inputs: string[]; outputs: string[] }, saved: { input: string; output: string }) =>
+  (saved.input === NO_KEYBOARD || ports.inputs.includes(saved.input)) && (saved.output === BUILTIN || ports.outputs.includes(saved.output));
+
+/** Reconnect to the saved keyboard as soon as it is in Windows' list (tries for about two minutes). */
+async function autoReconnect(): Promise<void> {
+  if (reconnecting) return;
+  reconnecting = true;
+  let failures = 0;
+  try {
+    for (let attempt = 0; attempt < 60; attempt++) {
+      const saved = savedPorts();
+      if (!saved || health === 'fixing') return;
+      const ports = await listPorts().catch(() => null);
+      if (ports && savedKeyboardPresent(ports, saved)) {
+        setHealth('reconnecting');
+        logEvent('info', `auto-reconnect attempt ${attempt + 1}`);
+        lastAutoReconnect = performance.now();
+        if (await connect(saved.input, saved.output, { auto: true })) {
+          if (controllerPort || localStorage.getItem(SAVED_CONTROLLER)) {
+            const ctl = controllerPort || localStorage.getItem(SAVED_CONTROLLER)!;
+            if (ports.inputs.includes(ctl)) await useController(ctl);
+          }
+          setHealth('ok', 'Keyboard reconnected.');
+          return;
+        }
+        if (++failures >= 3) return setHealth('stuck');
+      } else if (health !== 'lost') setHealth('lost');
+      await new Promise<void>((r) => {
+        const t = setTimeout(r, 2000);
+        wakeReconnect = () => { clearTimeout(t); r(); };
+      });
+      wakeReconnect = null;
+    }
+    setHealth('stuck');
+  } finally {
+    reconnecting = false;
+  }
+}
+
+function onHealth(h: MidiHealth): void {
+  if (h.connection !== connectionId || health === 'fixing') return; // an old connection, or recovering
+  logEvent(h.state === 'lost' ? 'warn' : 'info', `keyboard ${h.state}: ${h.reason}`);
+  if (h.state === 'lost') {
+    // Sends failing again right after a reconnect: opening the port again is not enough.
+    if (h.reason.startsWith('sending') && performance.now() - lastAutoReconnect < RECOVERY_WINDOW_MS) return setHealth('stuck');
+    setHealth('lost');
+    // Sends failing with the keyboard still listed: it is opened again at once. Unplugged: the loop
+    // waits for it (and polls, in case "back" is missed).
+    void autoReconnect();
+  } else if (h.state === 'back') {
+    if (wakeReconnect) wakeReconnect(); // the loop is waiting: try now
+    else void autoReconnect();
+  }
+}
+void onMidiHealth(onHealth).catch(() => { /* not in the app shell */ });
+
+/**
+ * What the band was doing, kept for a few seconds across a recovery restart so it carries on (same
+ * style, tempo and ACMP). Only a restart the app makes for itself uses it.
+ */
+const SAVED_RESUME = 'ekidongo.resume';
+const RESUME_WITHIN_MS = 60000;
+
+/**
+ * Close and reopen the app: it connects to the keyboard again by itself and the band carries on.
+ * `withService`: also restart Windows' MIDI service, while the app is closed (Rust hands over to a
+ * script that waits for the app to close, restarts the service and opens the app again). Measured on
+ * the FP-30X (2026-12-07): with the app still open, the service can fail to start, and the app cannot
+ * open the keyboard afterwards anyway.
+ */
+async function restartApp(withService = false): Promise<void> {
+  const s = status();
+  try {
+    localStorage.setItem(SAVED_RESUME, JSON.stringify({ at: Date.now(), running: s?.running ?? false, tempo: s?.tempo, accompaniment: s?.accompaniment }));
+  } catch { /* the band just won't carry on */ }
+  try { await panicNow(); } catch { /* closing anyway */ }
+  if (withService) {
+    setHealth('fixing');
+    $('fixMsg').className = 'msg';
+    $('fixMsg').textContent = HEALTH_TEXT.fixing;
+    logEvent('info', 'restarting Windows\' MIDI service and the app to recover the keyboard connection');
+    try {
+      await restartMidiService(); // the app closes here and the script opens it again
+    } catch (e) {
+      reportError(e, { step: 'restart-midi-service' });
+      $('fixMsg').textContent = String(e);
+      setHealth('stuck', `${String(e)} Restarting EkidongoMIDI alone may still help.`);
+    }
+    return;
+  }
+  logEvent('info', 'restarting the app to recover the keyboard connection');
+  try { await disconnectPorts(); } catch { /* restarting anyway */ }
+  await relaunch();
+}
+
+/** After a recovery restart: carry on as the band was (called once connected). */
+function resumeBand(): void {
+  let r: { at: number; running: boolean; tempo?: number; accompaniment?: boolean } | null = null;
+  try {
+    r = JSON.parse(localStorage.getItem(SAVED_RESUME) ?? 'null');
+    localStorage.removeItem(SAVED_RESUME);
+  } catch { /* nothing to resume */ }
+  if (!r || Date.now() - r.at > RESUME_WITHIN_MS) return;
+  logEvent('info', `recovered after a restart; band ${r.running ? 'carries on' : 'was stopped'}`);
+  if (typeof r.accompaniment === 'boolean') command({ type: 'config', config: { accompaniment: r.accompaniment } });
+  if (typeof r.tempo === 'number') setTempo(r.tempo);
+  if (r.running) command({ type: 'start' });
+  setHealth('ok', 'Keyboard reconnected after restarting EkidongoMIDI.');
+}
+
+$('restartAppBtn').addEventListener('click', () => void restartApp());
+$('fixMidiBtn').addEventListener('click', () => void restartApp(true));
+$('restartAppSettingsBtn').addEventListener('click', () => void restartApp());
+$('fixMidiSettingsBtn').addEventListener('click', () => void restartApp(true));
+$('logFolderBtn').addEventListener('click', () => void openLogFolder().catch((e) => ($('fixMsg').textContent = String(e))));
 
 $('refresh').addEventListener('click', () => void refreshPorts());
 $('connectBtn').addEventListener('click', () => {
@@ -600,7 +786,7 @@ setTimeout(() => void lookForUpdate(false), 15000);
 
 // ---------- Engine ----------
 
-async function startEngine() {
+async function startEngine(opts: { keepPlaying?: boolean } = {}) {
   const style = usable(styleIndex) ?? usable(0);
   if (!style) throw new Error('No styles available.');
   styleIndex = styles.indexOf(style);
@@ -623,7 +809,8 @@ async function startEngine() {
     // Master volume and effect types live in the keyboard, so send the saved ones on every start.
     if (s.master) command({ type: 'master', volume: s.master.volume, reverbType: s.master.reverbType, chorusType: s.master.chorusType });
   } else {
-    send(engine.panic(rustNow())); // reconnecting: start clean
+    // Reconnecting: start clean, unless the keyboard dropped out mid-song: then the band carries on.
+    if (!opts.keepPlaying) send(engine.panic(rustNow()));
     command({ type: 'config', config: { thruInEngine: sound !== null } });
     engine.resendSetup(rustNow()); // the sound source may be new, or was switched off
   }
@@ -1522,9 +1709,28 @@ void (async () => {
   const saved = savedPorts();
   const inputOk = saved && (saved.input === NO_KEYBOARD || ports.inputs.includes(saved.input));
   const outputOk = saved && (saved.output === BUILTIN || ports.outputs.includes(saved.output));
+  const recovery = await recoveryResult().catch(() => null);
+  const RESTART_PC = 'Windows\' MIDI service is stuck and only restarting the computer clears it. Restart the computer, then open EkidongoMIDI.';
   if (saved && inputOk && outputOk) {
     await connect(saved.input, saved.output);
-    if (connectedPort) return;
+    if (connectedPort) return resumeBand();
+    // Plugged in but it won't open, just after starting: restarting the app won't help.
+    const advice = recovery === '1' || recovery === '3' || recovery === '0'
+      ? RESTART_PC
+      : recovery === '2'
+        ? 'Windows was not allowed to restart its MIDI service. Press "Restart Windows\' MIDI service too" and choose Yes.'
+        : 'The keyboard is plugged in but won\'t open: Windows\' MIDI service may be stuck. Press "Restart Windows\' MIDI service too" below. If that does not help, restart the computer.';
+    logEvent('warn', `startup: keyboard listed but would not open (recovery ${recovery ?? 'none'})`);
+    $('fixMsg').className = 'msg';
+    $('fixMsg').textContent = advice;
+  } else if (saved && (inputOk || outputOk) && saved.input !== NO_KEYBOARD && saved.output !== BUILTIN) {
+    // Only half of the keyboard is listed (seen 2026-12-07 after Windows' MIDI service restarted:
+    // its MIDI in, but not its MIDI out).
+    logEvent('warn', `startup: keyboard only partly listed (in ${inputOk ? 'yes' : 'no'}, out ${outputOk ? 'yes' : 'no'}, recovery ${recovery ?? 'none'})`);
+    $('fixMsg').className = 'msg';
+    $('fixMsg').textContent = recovery === '1' || recovery === '3'
+      ? RESTART_PC
+      : 'Windows lists only part of your keyboard. Unplug its USB cable, wait 5 seconds, plug it back in and press Connect. If that does not help, restart the computer.';
   }
   void refreshSoundPanel();
   renderLibrary();

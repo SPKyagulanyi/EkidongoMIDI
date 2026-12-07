@@ -27,6 +27,14 @@
           <label>Pedals / controller (optional) <select id="ctlPort"></select></label>
           <p class="muted small">A USB footswitch or pad to run the band with (see Pedals and controllers). It never plays sound.</p>
           <p id="ctlMsg" class="msg" role="status"></p>
+          <h3>If the band goes silent</h3>
+          <p class="muted small">After the keyboard's cable drops out, EkidongoMIDI reconnects by itself. If the band still makes no sound, restart EkidongoMIDI: it takes a second or two, reconnects, and the band carries on. Still silent? Restart Windows' MIDI service too (Windows asks for permission; EkidongoMIDI restarts after it).</p>
+          <div class="row wrap">
+            <button id="restartAppSettingsBtn" class="secondary">Restart EkidongoMIDI</button>
+            <button id="fixMidiSettingsBtn" class="secondary">Restart Windows' MIDI service too</button>
+            <button id="logFolderBtn" class="secondary">Open log folder</button>
+          </div>
+          <p id="fixMsg" class="msg" role="status"></p>
         </section>
         <section class="panel">
           <h2>Built-in sound</h2>
@@ -160,6 +168,14 @@
           <button id="resetBtn" class="reset" title="Stops the band and silences every note (also: Esc, or press Stop twice)">Reset sound</button>
         </div>
       </header>
+
+      <div id="connBanner" class="conn-banner" role="alert" hidden>
+        <span id="connText"></span>
+        <div id="connActions" class="row wrap" hidden>
+          <button id="restartAppBtn" class="primary">Restart EkidongoMIDI</button>
+          <button id="fixMidiBtn" class="secondary">Still silent? Restart Windows' MIDI service too</button>
+        </div>
+      </div>
 
       <div id="setlistStrip" class="strip" hidden>
         <button id="prevSong" class="secondary">‹ Previous</button>

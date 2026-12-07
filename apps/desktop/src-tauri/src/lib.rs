@@ -6,9 +6,12 @@
 //! - The MIDI input callback passes right-hand notes and pedals straight to the output (no JavaScript
 //!   in the path) and forwards every message to the window for chord recognition.
 //! - On disconnect or exit: all notes off and Local Control back on, so the keyboard plays normally.
+//! - A lost device is noticed (failed sends, or the port leaving Windows' list) and reported to the
+//!   window as "midi-health", which reconnects when it is back; everything is logged (applog.rs).
 //! - Either port may be absent: with the built-in sound there is no MIDI output (the window plays the
 //!   right hand into its own synthesizer), and with no keyboard there is no input.
 
+mod applog;
 mod scheduler;
 
 use midir::{MidiInput, MidiInputConnection, MidiOutput};
@@ -46,15 +49,38 @@ impl Default for Thru {
     }
 }
 
+/// A MIDI output and its scheduler thread.
+struct Worker {
+    tx: mpsc::Sender<Msg>,
+    thread: JoinHandle<()>,
+    /// Signalled when the thread has finished.
+    done: mpsc::Receiver<()>,
+}
+
+impl Worker {
+    /// Ask the thread to restore the keyboard and finish. Waits a moment, never forever: a call into a
+    /// broken MIDI driver can hang, and that must not freeze the app (the thread is then left behind).
+    fn close(self) {
+        let _ = self.tx.send(Msg::Close);
+        if self.done.recv_timeout(std::time::Duration::from_millis(1500)).is_ok() {
+            let _ = self.thread.join();
+        } else {
+            applog::warn("MIDI output did not close in time; left it behind");
+        }
+    }
+}
+
 struct Connection {
-    /// The scheduler for the MIDI output; None when sound is made in the window.
-    tx: Option<mpsc::Sender<Msg>>,
+    /// Counts connections, so the watcher can tell a new one from the old.
+    id: u64,
+    /// The MIDI output; None when sound is made in the window.
+    out: Option<Worker>,
     input: Option<MidiInputConnection<()>>,
-    thread: Option<JoinHandle<()>>,
+    input_name: Option<String>,
     output_name: String,
     /// With the built-in sound: the keyboard's own output, opened only to turn its local sound off
     /// (and back on when closed), so the player hears the computer alone. Never sent app events.
-    keyboard: Option<(mpsc::Sender<Msg>, JoinHandle<()>)>,
+    keyboard: Option<Worker>,
 }
 
 impl Drop for Connection {
@@ -62,22 +88,42 @@ impl Drop for Connection {
         if let Some(input) = self.input.take() {
             input.close();
         }
-        if let Some(tx) = &self.tx {
-            let _ = tx.send(Msg::Close);
+        // Both outputs get Close first, so they restore the keyboard at the same time.
+        if let Some(w) = &self.out {
+            let _ = w.tx.send(Msg::Close);
         }
-        if let Some((tx, thread)) = self.keyboard.take() {
-            let _ = tx.send(Msg::Close);
-            let _ = thread.join();
+        if let Some(w) = self.keyboard.take() {
+            w.close();
         }
-        if let Some(t) = self.thread.take() {
-            let _ = t.join();
+        if let Some(w) = self.out.take() {
+            w.close();
         }
+        applog::info(&format!("disconnected (connection {})", self.id));
     }
+}
+
+/// What the window hears about the keyboard's connection.
+#[derive(Serialize, Clone)]
+struct Health {
+    /// "lost" (unplugged, or sends failing) or "back" (the device is in Windows' list again).
+    state: &'static str,
+    reason: String,
+    connection: u64,
+}
+
+fn report(app: &AppHandle, state: &'static str, reason: String, connection: u64) {
+    if state == "lost" {
+        applog::warn(&format!("connection {connection} lost: {reason}"));
+    } else {
+        applog::info(&format!("connection {connection} {state}: {reason}"));
+    }
+    let _ = app.emit("midi-health", Health { state, reason, connection });
 }
 
 #[derive(Default)]
 struct AppState {
     conn: Mutex<Option<Connection>>,
+    next_id: std::sync::atomic::AtomicU64,
     /// An optional second input for footswitches and pads. Its messages only run app controls: they
     /// never reach the engine or the sound, so it is kept apart from the keyboard (and its reconnects).
     controller: Mutex<Option<MidiInputConnection<()>>>,
@@ -103,13 +149,17 @@ fn clock_now() -> f64 {
     scheduler::now_ms()
 }
 
-#[tauri::command]
-fn list_ports() -> Result<Ports, String> {
+fn ports() -> Result<Ports, String> {
     let mi = MidiInput::new("EkidongoMIDI probe").map_err(|e| e.to_string())?;
     let mo = MidiOutput::new("EkidongoMIDI probe").map_err(|e| e.to_string())?;
     let inputs = mi.ports().iter().filter_map(|p| mi.port_name(p).ok()).collect();
     let outputs = mo.ports().iter().filter_map(|p| mo.port_name(p).ok()).collect();
     Ok(Ports { inputs, outputs })
+}
+
+#[tauri::command]
+async fn list_ports() -> Result<Ports, String> {
+    ports()
 }
 
 /// Local Control on every channel. A keyboard playing two sounds at once (the FP-30X sends its keys
@@ -120,8 +170,8 @@ fn local_control(tx: &mpsc::Sender<Msg>, on: bool) {
     }
 }
 
-/// Open a MIDI output with its own scheduler thread.
-fn open_output(name: &str) -> Result<(mpsc::Sender<Msg>, JoinHandle<()>), String> {
+/// Open a MIDI output with its own scheduler thread. `on_fail` hears the first failed send of a run.
+fn open_output(name: &str, on_fail: impl Fn(String) + Send + 'static) -> Result<Worker, String> {
     let mo = MidiOutput::new("EkidongoMIDI").map_err(|e| e.to_string())?;
     let port = mo
         .ports()
@@ -132,45 +182,74 @@ fn open_output(name: &str) -> Result<(mpsc::Sender<Msg>, JoinHandle<()>), String
         .connect(&port, "ekidongo-out")
         .map_err(|e| format!("Could not open \"{name}\" (is another app using it?): {e}"))?;
     let (tx, rx) = mpsc::channel::<Msg>();
+    let (done_tx, done) = mpsc::channel::<()>();
     let thread = std::thread::Builder::new()
         .name("midi-scheduler".into())
-        .spawn(move || scheduler::run(out, rx))
+        .spawn(move || {
+            scheduler::run(out, rx, on_fail);
+            let _ = done_tx.send(());
+        })
         .map_err(|e| e.to_string())?;
-    Ok((tx, thread))
+    Ok(Worker { tx, thread, done })
 }
 
 #[tauri::command]
-fn connect(
+async fn connect(
     app: AppHandle,
     state: State<'_, AppState>,
     input: Option<String>,
     output: Option<String>,
     silence: Option<String>,
-) -> Result<(), String> {
+) -> Result<u64, String> {
     let mut guard = state.conn.lock().map_err(|e| e.to_string())?;
     *guard = None; // closes any previous connection first
+    let id = state.next_id.fetch_add(1, std::sync::atomic::Ordering::Relaxed) + 1;
+    applog::info(&format!("connecting {id}: keyboard {input:?}, sound {output:?}"));
+    let result = open_connection(&app, &state, id, input, output, silence);
+    match result {
+        Ok(conn) => {
+            *guard = Some(conn);
+            applog::info(&format!("connected {id}"));
+            Ok(id)
+        }
+        Err(e) => {
+            applog::warn(&format!("connect {id} failed: {e}"));
+            Err(e)
+        }
+    }
+}
 
+fn open_connection(
+    app: &AppHandle,
+    state: &AppState,
+    id: u64,
+    input: Option<String>,
+    output: Option<String>,
+    silence: Option<String>,
+) -> Result<Connection, String> {
     // Built-in sound with a keyboard that has its own sound: turn that off (Local Control off).
     let keyboard = match (&output, &silence) {
         (None, Some(name)) => {
-            let (tx, thread) = open_output(name)?;
-            local_control(&tx, false);
-            Some((tx, thread))
+            let w = open_output(name, |e| applog::warn(&format!("keyboard output send failed: {e}")))?;
+            local_control(&w.tx, false);
+            Some(w)
         }
         _ => None,
     };
 
-    let (tx, thread) = match &output {
+    let out = match &output {
         Some(output) => {
-            let (tx, thread) = open_output(output)?;
+            let app_fail = app.clone();
+            let w = open_output(output, move |e| report(&app_fail, "lost", format!("sending to the sound failed: {e}"), id))?;
             // GM System On (unlocks the keyboard's drums and band sounds), then Local Control off:
             // the keys now sound through the app, so the right hand isn't doubled.
-            let _ = tx.send(Msg::Now(vec![0xF0, 0x7E, 0x7F, 0x09, 0x01, 0xF7]));
-            local_control(&tx, false);
-            (Some(tx), Some(thread))
+            let _ = w.tx.send(Msg::Now(vec![0xF0, 0x7E, 0x7F, 0x09, 0x01, 0xF7]));
+            local_control(&w.tx, false);
+            Some(w)
         }
-        None => (None, None),
+        None => None,
     };
+    let tx = out.as_ref().map(|w| w.tx.clone());
 
     let input_conn = match &input {
         Some(input) => {
@@ -196,8 +275,44 @@ fn connect(
         None => None,
     };
 
-    *guard = Some(Connection { tx, input: input_conn, thread, output_name: output.unwrap_or_default(), keyboard });
-    Ok(())
+    Ok(Connection { id, out, input: input_conn, input_name: input, output_name: output.unwrap_or_default(), keyboard })
+}
+
+/// Every second, check that the connected keyboard and sound are still in Windows' list. Reports
+/// "lost" when one leaves and "back" when both are there again (the window then reconnects).
+fn watch_ports(app: AppHandle) {
+    let mut lost_on: Option<u64> = None;
+    loop {
+        std::thread::sleep(std::time::Duration::from_secs(1));
+        let wanted = {
+            let state = app.state::<AppState>();
+            let Ok(guard) = state.conn.lock() else { continue };
+            guard.as_ref().map(|c| (c.id, c.input_name.clone(), (!c.output_name.is_empty()).then(|| c.output_name.clone())))
+        };
+        let Some((id, input, output)) = wanted else {
+            lost_on = None;
+            continue;
+        };
+        if input.is_none() && output.is_none() {
+            continue;
+        }
+        let Ok(list) = ports() else { continue };
+        let missing: Vec<&String> = input.iter().filter(|n| !list.inputs.contains(n))
+            .chain(output.iter().filter(|n| !list.outputs.contains(n)))
+            .collect();
+        match (missing.is_empty(), lost_on == Some(id)) {
+            (false, false) => {
+                lost_on = Some(id);
+                let names: Vec<&str> = missing.iter().map(|s| s.as_str()).collect();
+                report(&app, "lost", format!("no longer in Windows' device list: {}", names.join(", ")), id);
+            }
+            (true, true) => {
+                lost_on = None;
+                report(&app, "back", "in Windows' device list again".into(), id);
+            }
+            _ => {}
+        }
+    }
 }
 
 fn find_input(name: &str) -> Result<(MidiInput, midir::MidiInputPort), String> {
@@ -308,9 +423,139 @@ fn on_input(msg: &[u8], thru: &RwLock<Thru>, tx: Option<&mpsc::Sender<Msg>>, app
 }
 
 #[tauri::command]
-fn disconnect(state: State<'_, AppState>) -> Result<(), String> {
+async fn disconnect(state: State<'_, AppState>) -> Result<(), String> {
     *state.conn.lock().map_err(|e| e.to_string())? = None;
     Ok(())
+}
+
+/// A line from the window for the log ("info", "warn" or "error").
+#[tauri::command]
+fn log_event(level: String, message: String) {
+    let level = match level.as_str() {
+        "warn" => "WARN",
+        "error" => "ERROR",
+        _ => "INFO",
+    };
+    applog::write(level, &format!("[window] {message}"));
+}
+
+/// Show the log folder in Explorer (to send the log to whoever helps you).
+#[tauri::command]
+fn open_log_folder() -> Result<(), String> {
+    let dir = applog::dir().ok_or("The log is not open.")?;
+    #[cfg(windows)]
+    {
+        std::process::Command::new("explorer.exe").arg(dir).spawn().map_err(|e| e.to_string())?;
+    }
+    #[cfg(not(windows))]
+    let _ = dir;
+    Ok(())
+}
+
+/// Windows' MIDI service (midisrv, Windows MIDI Services) can stop delivering to a program after a
+/// USB device drops out (microsoft/MIDI #968, #1267). Measured here (Windows 11 build 26300): after
+/// the service restarts, a program that was running cannot open MIDI ports again until it restarts,
+/// and the service can fail to start while a MIDI program is open (0x800106CC), then start fine once
+/// it is closed. So: close every port, hand over to a small script, and quit. The script waits for
+/// this app to exit, restarts the service with retries (Windows asks the player for permission once),
+/// then opens the app again, which reconnects by itself. Every step goes to the log.
+#[tauri::command]
+async fn restart_midi_service(app: AppHandle, state: State<'_, AppState>) -> Result<(), String> {
+    applog::info("restarting Windows' MIDI service: closing every port, then handing over to the recovery script");
+    *state.conn.lock().map_err(|e| e.to_string())? = None;
+    if let Some(old) = state.controller.lock().map_err(|e| e.to_string())?.take() {
+        old.close();
+    }
+    spawn_recovery_script()?;
+    app.exit(0);
+    Ok(())
+}
+
+/// How the last recovery restart went, if this launch is one: "0" restarted, "1" the service would not
+/// start, "2" Windows was not given permission, "3" a MidiSrv process would not end (restart the computer).
+static RECOVERY_RESULT: std::sync::OnceLock<Option<String>> = std::sync::OnceLock::new();
+
+#[tauri::command]
+fn recovery_result() -> Option<String> {
+    RECOVERY_RESULT.get().cloned().flatten()
+}
+
+/// PowerShell's -EncodedCommand: the script as UTF-16LE in base64 (no quoting problems).
+fn encode_ps(script: &str) -> String {
+    const T: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    let bytes: Vec<u8> = script.encode_utf16().flat_map(|u| u.to_le_bytes()).collect();
+    let mut out = String::with_capacity(bytes.len().div_ceil(3) * 4);
+    for c in bytes.chunks(3) {
+        let n = (u32::from(c[0]) << 16) | (u32::from(*c.get(1).unwrap_or(&0)) << 8) | u32::from(*c.get(2).unwrap_or(&0));
+        for i in 0..4 {
+            if i <= c.len() {
+                out.push(T[((n >> (18 - 6 * i)) & 63) as usize] as char);
+            } else {
+                out.push('=');
+            }
+        }
+    }
+    out
+}
+
+/// A PowerShell single-quoted string.
+fn ps_quote(s: &str) -> String {
+    format!("'{}'", s.replace('\'', "''"))
+}
+
+/// Runs elevated (see recovery_script).
+const ELEVATED_SCRIPT: &str = "try { Stop-Service -Name midisrv -Force -ErrorAction Stop } catch {}; \
+        for ($i = 0; $i -lt 10 -and (Get-Process -Name MidiSrv -ErrorAction SilentlyContinue); $i++) { Start-Sleep -Milliseconds 500 }; \
+        if (Get-Process -Name MidiSrv -ErrorAction SilentlyContinue) { \
+            Get-Process -Name MidiSrv -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue; \
+            for ($i = 0; $i -lt 10 -and (Get-Process -Name MidiSrv -ErrorAction SilentlyContinue); $i++) { Start-Sleep -Milliseconds 500 }; \
+            if (Get-Process -Name MidiSrv -ErrorAction SilentlyContinue) { exit 3 } }; \
+        for ($i = 0; $i -lt 3; $i++) { try { Start-Service -Name midisrv -ErrorAction Stop } catch {}; Start-Sleep -Seconds 2; \
+            if ((Get-Service -Name midisrv).Status -eq 'Running') { exit 0 } }; exit 1";
+
+/// The script for `spawn_recovery_script` (PowerShell), separate so it can be checked in tests.
+fn recovery_script(pid: u32, exe: &str, log: &str) -> String {
+    // Elevated part. Measured 2026-12-07: a stopped service can leave its MidiSrv.exe process behind,
+    // holding the service's RPC endpoint, so every new start fails (0x800106CC, "duplicate endpoint");
+    // and that process may not end even when forced (stuck in a driver): only a computer restart helps.
+    // Exit 0 running, 1 would not start, 3 a MidiSrv process will not end (restart the computer).
+    let elevated = ELEVATED_SCRIPT;
+    // The log is opened with sharing (the app, or anything else, may hold it open).
+    format!(
+        "$log = {log}; function L($m) {{ try {{ $f = [IO.FileStream]::new($log, 'Append', 'Write', 'ReadWrite'); $w = [IO.StreamWriter]::new($f); \
+        $w.WriteLine((Get-Date -Format 'yyyy-MM-dd HH:mm:ss.fff') + ' INFO  [recovery] ' + $m); $w.Close() }} catch {{}} }}; \
+        L 'waiting for EkidongoMIDI to close'; try {{ Wait-Process -Id {pid} -Timeout 20 -ErrorAction Stop }} catch {{}}; \
+        L 'asking Windows for permission to restart its MIDI service'; \
+        try {{ $p = Start-Process -FilePath powershell.exe -Verb RunAs -WindowStyle Hidden -Wait -PassThru \
+            -ArgumentList '-NoProfile','-NonInteractive','-EncodedCommand',{enc} -ErrorAction Stop; $code = $p.ExitCode }} \
+        catch {{ $code = 2 }}; \
+        L ('MIDI service: ' + $(switch ($code) {{ 0 {{ 'restarted' }} 2 {{ 'not restarted: no permission' }} 3 {{ 'a MidiSrv process will not end: restart the computer' }} default {{ 'would not start (' + (Get-Service -Name midisrv).Status + ')' }} }})); \
+        L 'opening EkidongoMIDI again'; Start-Process -FilePath {exe} -ArgumentList ('--midi-recovery=' + $code)",
+        log = ps_quote(log),
+        pid = pid,
+        enc = ps_quote(&encode_ps(elevated)),
+        exe = ps_quote(exe),
+    )
+}
+
+#[cfg(windows)]
+fn spawn_recovery_script() -> Result<(), String> {
+    use std::os::windows::process::CommandExt;
+    const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+    let exe = std::env::current_exe().map_err(|e| e.to_string())?;
+    let log = applog::dir().map(|d| d.join("ekidongo.log")).unwrap_or_default();
+    let script = recovery_script(std::process::id(), &exe.to_string_lossy(), &log.to_string_lossy());
+    std::process::Command::new("powershell.exe")
+        .args(["-NoProfile", "-NonInteractive", "-WindowStyle", "Hidden", "-EncodedCommand", &encode_ps(&script)])
+        .creation_flags(CREATE_NO_WINDOW)
+        .spawn()
+        .map_err(|e| format!("Could not start the recovery script: {e}"))?;
+    Ok(())
+}
+
+#[cfg(not(windows))]
+fn spawn_recovery_script() -> Result<(), String> {
+    Err("Only on Windows.".into())
 }
 
 #[tauri::command]
@@ -325,8 +570,8 @@ fn schedule(state: State<'_, AppState>, events: Vec<Ev>) -> Result<(), String> {
     }
     let guard = state.conn.lock().map_err(|e| e.to_string())?;
     let conn = guard.as_ref().ok_or("not connected")?;
-    match &conn.tx {
-        Some(tx) => tx.send(Msg::Events(events)).map_err(|e| e.to_string()),
+    match &conn.out {
+        Some(w) => w.tx.send(Msg::Events(events)).map_err(|e| e.to_string()),
         None => Ok(()), // built-in sound: the window plays its own events
     }
 }
@@ -340,7 +585,7 @@ fn set_thru(state: State<'_, AppState>, thru: Thru) -> Result<(), String> {
 #[tauri::command]
 fn panic(state: State<'_, AppState>) -> Result<(), String> {
     let guard = state.conn.lock().map_err(|e| e.to_string())?;
-    if let Some(tx) = guard.as_ref().and_then(|c| c.tx.as_ref()) {
+    if let Some(tx) = guard.as_ref().and_then(|c| c.out.as_ref()).map(|w| &w.tx) {
         tx.send(Msg::Panic).map_err(|e| e.to_string())?;
     }
     Ok(())
@@ -684,6 +929,20 @@ pub fn run() {
         .plugin(tauri_plugin_updater::Builder::new().build())
         .plugin(tauri_plugin_process::init())
         .manage(AppState::default())
+        .setup(|app| {
+            if let Ok(dir) = app.path().app_log_dir() {
+                applog::init(dir);
+            }
+            applog::info(&format!("EkidongoMIDI {} started", app.package_info().version));
+            let recovery = std::env::args().find_map(|a| a.strip_prefix("--midi-recovery=").map(String::from));
+            if let Some(code) = &recovery {
+                applog::info(&format!("opened by the recovery script (result {code})"));
+            }
+            let _ = RECOVERY_RESULT.set(recovery);
+            let handle = app.handle().clone();
+            std::thread::Builder::new().name("midi-watch".into()).spawn(move || watch_ports(handle))?;
+            Ok(())
+        })
         .invoke_handler(tauri::generate_handler![
             clock_now,
             list_ports,
@@ -694,6 +953,10 @@ pub fn run() {
             schedule,
             set_thru,
             panic,
+            log_event,
+            open_log_folder,
+            restart_midi_service,
+            recovery_result,
             write_setup_file,
             read_setup_file,
             list_user_styles,
@@ -712,6 +975,7 @@ pub fn run() {
         .expect("error while building EkidongoMIDI");
     app.run(|handle, event| {
         if let RunEvent::Exit = event {
+            applog::info("EkidongoMIDI closing");
             // Restore the keyboard (all notes off, Local Control on) before the process ends.
             if let Ok(mut guard) = handle.state::<AppState>().conn.lock() {
                 *guard = None;
@@ -722,7 +986,33 @@ pub fn run() {
 
 #[cfg(test)]
 mod tests {
-    use super::{Duplicates, Thru};
+    use super::{encode_ps, Duplicates, Thru};
+
+    #[test]
+    fn powershell_encoding_is_utf16le_base64() {
+        assert_eq!(encode_ps("a"), "YQA=");
+        assert_eq!(encode_ps("ab"), "YQBiAA==");
+        assert_eq!(encode_ps("abc"), "YQBiAGMA");
+    }
+
+    /// The recovery script must parse (a syntax error would leave the player without the app).
+    #[cfg(windows)]
+    #[test]
+    fn recovery_script_parses() {
+        let script = super::recovery_script(1234, r"C:\Users\O'Brien\EkidongoMIDI\ekidongomidi-desktop.exe", r"C:\logs\ekidongo.log");
+        let check = format!(
+            "$e = $null; [void][System.Management.Automation.Language.Parser]::ParseInput([Text.Encoding]::Unicode.GetString([Convert]::FromBase64String('{}')), [ref]$null, [ref]$e); $e.Count",
+            encode_ps(&script)
+        );
+        let out = std::process::Command::new("powershell.exe").args(["-NoProfile", "-NonInteractive", "-Command", &check]).output().unwrap();
+        assert_eq!(String::from_utf8_lossy(&out.stdout).trim(), "0", "parse errors in: {script}");
+        let check = format!(
+            "$e = $null; [void][System.Management.Automation.Language.Parser]::ParseInput([Text.Encoding]::Unicode.GetString([Convert]::FromBase64String('{}')), [ref]$null, [ref]$e); $e.Count",
+            encode_ps(super::ELEVATED_SCRIPT)
+        );
+        let out = std::process::Command::new("powershell.exe").args(["-NoProfile", "-NonInteractive", "-Command", &check]).output().unwrap();
+        assert_eq!(String::from_utf8_lossy(&out.stdout).trim(), "0", "parse errors in the elevated script");
+    }
 
     #[test]
     fn learned_controls_are_found_by_kind_and_number() {
@@ -753,3 +1043,4 @@ mod tests {
         assert!(!d.is_copy(&[0x95, 60, 90])); // another channel, but later: a real note
     }
 }
+

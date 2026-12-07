@@ -67,9 +67,55 @@ fn silence(out: &mut MidiOutputConnection) {
     }
 }
 
-pub fn run(mut out: MidiOutputConnection, rx: Receiver<Msg>) {
+/// A port counts as lost only when sends keep failing: this many in a row, with none getting through
+/// for at least LOST_AFTER_MS. A single failed message is not a lost port. Measured 2026-12-07: one
+/// SysEx can fail while the next notes go through, and reconnecting then (closing a working port)
+/// hung Windows' MIDI service until the computer restarted.
+const LOST_AFTER_FAILS: u64 = 8;
+const LOST_AFTER_MS: f64 = 500.0;
+
+/// Tracks send failures: logs the first of a run, reports the port lost once failures persist, and
+/// logs the end of a run.
+struct Health<F: Fn(String)> {
+    on_fail: F,
+    failed: u64,
+    first_fail_at: f64,
+    reported: bool,
+}
+
+impl<F: Fn(String)> Health<F> {
+    fn send(&mut self, out: &mut MidiOutputConnection, data: &[u8]) {
+        match out.send(data) {
+            Ok(()) => {
+                if self.failed > 0 {
+                    crate::applog::info(&format!("MIDI sends work again after {} failed", self.failed));
+                    self.failed = 0;
+                    self.reported = false;
+                }
+            }
+            Err(e) => {
+                let now = now_ms();
+                if self.failed == 0 {
+                    self.first_fail_at = now;
+                    let kind = if data.first() == Some(&0xF0) { "SysEx" } else { "message" };
+                    crate::applog::warn(&format!("a MIDI {kind} was not delivered: {e}"));
+                }
+                self.failed += 1;
+                if !self.reported && self.failed >= LOST_AFTER_FAILS && now - self.first_fail_at >= LOST_AFTER_MS {
+                    self.reported = true;
+                    (self.on_fail)(format!("{e} ({} sends failed in a row)", self.failed));
+                }
+            }
+        }
+    }
+}
+
+/// Runs until Close (or the sender is dropped). `on_fail` hears the first failed send of each run of
+/// failures: the device was unplugged, or Windows' MIDI service no longer delivers to this handle.
+pub fn run(mut out: MidiOutputConnection, rx: Receiver<Msg>, on_fail: impl Fn(String)) {
     let mut queue: BinaryHeap<Timed> = BinaryHeap::new();
     let mut seq: u64 = 0;
+    let mut health = Health { on_fail, failed: 0, first_fail_at: 0.0, reported: false };
     loop {
         let wait = match queue.peek() {
             Some(top) => {
@@ -85,9 +131,7 @@ pub fn run(mut out: MidiOutputConnection, rx: Receiver<Msg>) {
                     seq += 1;
                 }
             }
-            Ok(Msg::Now(data)) => {
-                let _ = out.send(&data);
-            }
+            Ok(Msg::Now(data)) => health.send(&mut out, &data),
             Ok(Msg::Panic) => {
                 queue.clear();
                 silence(&mut out);
@@ -105,7 +149,7 @@ pub fn run(mut out: MidiOutputConnection, rx: Receiver<Msg>) {
                 std::hint::spin_loop();
             }
             if let Some(Timed { ev, .. }) = queue.pop() {
-                let _ = out.send(&ev.data);
+                health.send(&mut out, &ev.data);
             }
         }
     }

@@ -20,8 +20,9 @@ export const listPorts = () => invoke<Ports>('list_ports');
  * Either may be null: no keyboard, or the built-in sound instead of a MIDI output. With the built-in
  * sound, `silence` names the keyboard's own output so its local sound is turned off (and back on later).
  */
+/** Returns the connection's number (health reports name it, so an old connection's are ignored). */
 export const connectPorts = (input: string | null, output: string | null, silence: string | null = null) =>
-  invoke<void>('connect', { input, output, silence });
+  invoke<number>('connect', { input, output, silence });
 export const disconnectPorts = () => invoke<void>('disconnect');
 /** The optional pedals / controller input (null closes it). Its messages arrive as "control-in". */
 export const connectController = (input: string | null) => invoke<void>('connect_controller', { input });
@@ -49,6 +50,24 @@ export const downloadBuiltinSoundfont = () => invoke<void>('download_builtin_sou
 export const readSoundfont = (path: string | null) => invoke<ArrayBuffer>('read_soundfont', { path });
 
 let offset = 0;
+
+/** A line for the log on this computer (see applog.rs). Never throws. */
+export function logEvent(level: 'info' | 'warn' | 'error', message: string): void {
+  invoke('log_event', { level, message }).catch(() => { /* not in the app shell */ });
+}
+export const openLogFolder = () => invoke<void>('open_log_folder');
+/** Close every port and hand over to a script that restarts Windows' MIDI service, then reopens the app. */
+export const restartMidiService = () => invoke<void>('restart_midi_service');
+/** If this launch was opened by that script: "0" restarted, "1" would not start, "2" no permission. */
+export const recoveryResult = () => invoke<string | null>('recovery_result');
+
+/** The keyboard's connection: "lost" (unplugged or sends failing) or "back" (in Windows' list again). */
+export interface MidiHealth {
+  state: 'lost' | 'back';
+  reason: string;
+  connection: number;
+}
+export const onMidiHealth = (f: (h: MidiHealth) => void) => listen<MidiHealth>('midi-health', (e) => f(e.payload));
 
 /** Estimate Rust-clock minus performance.now(), using the fastest of several round trips. */
 export async function syncClock(samples = 8): Promise<{ offset: number; rttMs: number }> {
@@ -92,10 +111,29 @@ export function setSound(s: BuiltinSound | null): void {
   sound = s;
 }
 
+/** Bytes Rust accepts: one bad value would make it refuse the whole batch, silencing the band. */
+const valid = (e: MidiEvent) => Number.isFinite(e.t) && e.data.length > 0 && e.data.every((b) => Number.isInteger(b) && b >= 0 && b <= 255);
+let reportedBad = false;
+let reportedFail = 0;
+
 export function send(events: MidiEvent[]): void {
   if (events.length === 0) return;
+  if (!events.every(valid)) {
+    if (!reportedBad) logEvent('error', `dropped invalid MIDI events, e.g. ${JSON.stringify(events.find((e) => !valid(e)))}`);
+    reportedBad = true;
+    events = events.filter(valid);
+    if (events.length === 0) return;
+  }
   if (sound) return sound.send(events, rustNow());
-  invoke('schedule', { events }).catch((e) => console.error('[bridge] schedule failed', e));
+  invoke('schedule', { events }).catch((e) => {
+    console.error('[bridge] schedule failed', e);
+    // Log the first failure, then at most once a minute (this runs up to 100 times a second).
+    const now = performance.now();
+    if (now - reportedFail > 60000) {
+      reportedFail = now;
+      logEvent('warn', `schedule failed: ${String(e)}`);
+    }
+  });
 }
 
 /**
