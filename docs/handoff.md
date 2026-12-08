@@ -30,7 +30,7 @@ piano unplugged and plugged back in (8 Dec).
 
 ## Next, in order
 
-1. **C4** style imports: Korg Pa done and played on the piano (8 Dec). Roland (.STL), Yamaha SFF GE and Ketron wait for files from the user: none publish free files the app can fetch (Ketron sells USB packs only; Yamaha's site refuses automated downloads). C3 follow-up: VST3 plugins that need host messages. (Installer checked 8 Dec: the release setup.exe installs `ekidongo-plugin-host.exe` next to the app and the uninstaller removes it; the release host starts and scans Surge XT.)
+1. **C4** style imports: Korg Pa done and played on the piano (8 Dec). Roland (.STL), Yamaha SFF GE and Ketron wait for files from the user: none publish free files the app can fetch (Ketron sells USB packs only; Yamaha's site refuses automated downloads). C3: VST3 host messages built and checked with Steinberg's mda instruments (8 Dec; `mda-vst3.vst3` installed in the user's VST3 folder). (Installer checked 8 Dec: the release setup.exe installs `ekidongo-plugin-host.exe` next to the app and the uninstaller removes it; the release host starts and scans Surge XT.)
 2. Checks that need hardware: C6 with a real pad controller, C5 from a real phone (Windows Firewall asks the first time), C2 by ear on the piano (does the loop land with the MIDI drums?).
 3. D1, D2, D4 need the user (piano sessions, a signing certificate purchase, real footswitch).
 

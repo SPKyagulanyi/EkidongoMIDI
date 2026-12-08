@@ -4,6 +4,7 @@
 //! controller (parameters and window), sometimes one object, sometimes two that we connect.
 
 mod instance;
+mod message;
 mod objects;
 mod voice;
 
@@ -17,6 +18,7 @@ use windows::core::{PCSTR, PCWSTR};
 use windows::Win32::System::LibraryLoader::{GetProcAddress, LoadLibraryW};
 
 pub use instance::Vst3Instance;
+pub use message::made as messages_made;
 
 pub struct Vst3Library {
     factory: ComPtr<IPluginFactory>,

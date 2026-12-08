@@ -31,9 +31,9 @@ impl IHostApplicationTrait for HostApp {
         copy_wide("EkidongoMIDI", &mut *name);
         kResultOk
     }
-    unsafe fn createInstance(&self, _cid: *mut TUID, _iid: *mut TUID, obj: *mut *mut c_void) -> tresult {
-        *obj = std::ptr::null_mut();
-        kNotImplemented
+    /// Messages and attribute lists, for plugins whose two halves talk to each other (message.rs).
+    unsafe fn createInstance(&self, cid: *mut TUID, iid: *mut TUID, obj: *mut *mut c_void) -> tresult {
+        super::message::create(cid, iid, obj)
     }
 }
 

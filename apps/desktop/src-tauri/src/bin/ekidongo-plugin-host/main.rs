@@ -149,7 +149,8 @@ impl Host {
                 let peak = f32::from_bits(self.peak.swap(0, Ordering::Relaxed));
                 let late = self.late.swap(0, Ordering::Relaxed);
                 let played = self.played.swap(0, Ordering::Relaxed);
-                send(json!({ "reply": "meter", "peak": peak, "late": late, "played": played }));
+                let messages = vst3::messages_made();
+                send(json!({ "reply": "meter", "peak": peak, "late": late, "played": played, "messages": messages }));
             }
             Command::Panic => {
                 let _ = self.audio_tx.send(AudioMsg::Panic);
