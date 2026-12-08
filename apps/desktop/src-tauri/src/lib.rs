@@ -21,6 +21,7 @@ mod files;
 mod ports;
 mod recordings;
 mod recovery;
+mod remote;
 mod scheduler;
 mod stage_window;
 mod thru;
@@ -40,6 +41,8 @@ pub(crate) struct AppState {
     pub(crate) controller: Mutex<Option<MidiInputConnection<()>>>,
     /// The controller's own output, when it has one: lights for the learned buttons.
     pub(crate) controller_out: Mutex<Option<MidiOutputConnection>>,
+    /// The phone remote's web server, while it is on.
+    pub(crate) remote: Mutex<Option<remote::Server>>,
     pub(crate) thru: Arc<RwLock<Thru>>,
     /** Set to stop a SoundFont download (the part already fetched is kept, to continue later). */
     pub(crate) cancel_download: std::sync::atomic::AtomicBool,
@@ -85,6 +88,9 @@ pub fn run() {
             connection::connect,
             controller::connect_controller,
             controller::controller_send,
+            remote::start_remote,
+            remote::stop_remote,
+            remote::remote_state,
             connection::disconnect,
             connection::connected_output,
             connection::schedule,

@@ -12,6 +12,8 @@ export const KEYS = {
   controls: 'ekidongo.controls',
   controller: 'ekidongo.controllerPort',
   controllerLights: 'ekidongo.controllerLights',
+  remoteOn: 'ekidongo.remoteOn',
+  remotePin: 'ekidongo.remotePin',
   eq: 'ekidongo.eq',
   resume: 'ekidongo.resume',
   styleVolumes: 'ekidongo.styleVolumes',

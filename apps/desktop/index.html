@@ -93,6 +93,20 @@
           <p id="controlsMsg" class="msg" role="status"></p>
           <ul id="controlsList" class="controls-list" aria-label="Actions and their controls"></ul>
         </section>
+        <section class="panel remote-panel" aria-labelledby="remoteTitle">
+          <h2 id="remoteTitle">Phone remote</h2>
+          <p class="muted small">Run the band from a phone on the same Wi-Fi: Start/Stop, Mains, Fill, Break, Ending, registrations and songs. Only phones with the PIN can use it, and it is off until you turn it on.</p>
+          <label class="check"><input id="remoteOn" type="checkbox" /> Phone remote on</label>
+          <div id="remoteInfo" class="remote-info" hidden>
+            <div id="remoteQr" class="remote-qr" aria-label="QR code for the phone remote"></div>
+            <div>
+              <p>Scan the code, or open <b id="remoteUrl"></b> on the phone.</p>
+              <p>PIN: <b id="remotePin" class="remote-pin"></b></p>
+              <button id="remoteNewPin" class="secondary mini">New PIN</button>
+            </div>
+          </div>
+          <p id="remoteMsg" class="msg" role="status"></p>
+        </section>
         <section class="panel">
           <h2>Your setups</h2>
           <p class="muted small">Save your registration buttons and set lists to a file, for a backup or to use on another computer (for example the church keyboard).</p>

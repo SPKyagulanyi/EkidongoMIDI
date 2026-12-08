@@ -1,0 +1,191 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#0f1115">
+<title>EkidongoMIDI remote</title>
+<style>
+  :root { --bg: #0f1115; --surface: #171a21; --line: #2a2f3a; --text: #e8eaf0; --muted: #9aa1ae; --accent: #f5a524; --danger: #d1242f; }
+  * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+  html, body { margin: 0; background: var(--bg); color: var(--text); font: 16px/1.3 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; }
+  body { padding: max(12px, env(safe-area-inset-top)) 12px max(16px, env(safe-area-inset-bottom)); user-select: none; }
+  header { display: flex; justify-content: space-between; align-items: baseline; gap: 8px; }
+  #style { font-weight: 700; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  #tempo { color: var(--muted); white-space: nowrap; }
+  .now { margin: 10px 0 12px; padding: 12px; border: 1px solid var(--line); border-radius: 14px; background: var(--surface); }
+  .now-row { display: flex; justify-content: space-between; align-items: center; gap: 8px; }
+  #section { font-size: 22px; font-weight: 800; }
+  #chord { font-size: 30px; font-weight: 800; color: var(--accent); }
+  #next { color: var(--muted); font-size: 14px; min-height: 1.3em; margin-top: 4px; }
+  #song { color: var(--muted); font-size: 14px; margin-top: 4px; }
+  .beats { display: flex; gap: 6px; margin-top: 8px; }
+  .beats span { width: 12px; height: 12px; border-radius: 50%; background: var(--line); }
+  .beats span.on { background: var(--text); } .beats span.on.first { background: var(--accent); }
+  .grid { display: grid; gap: 8px; margin-bottom: 8px; }
+  .g2 { grid-template-columns: repeat(2, minmax(0, 1fr)); } .g3 { grid-template-columns: repeat(3, minmax(0, 1fr)); } .g4 { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+  button { min-width: 0; font: inherit; font-weight: 700; color: var(--text); background: var(--surface); border: 1px solid var(--line); border-radius: 12px; min-height: 58px; padding: 6px; touch-action: manipulation; }
+  button:active { transform: scale(0.97); }
+  button:disabled { opacity: 0.35; }
+  button.on { background: var(--accent); border-color: var(--accent); color: #111; }
+  button.blink { border: 2px dashed var(--accent); color: var(--accent); animation: blink 0.5s steps(1) infinite; }
+  @keyframes blink { 50% { border-color: transparent; } }
+  #startStop { min-height: 72px; font-size: 20px; }
+  .reg span { display: block; font-size: 11px; font-weight: 400; color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .reg.empty { opacity: 0.4; }
+  h2 { font-size: 13px; text-transform: uppercase; letter-spacing: 0.06em; color: var(--muted); margin: 14px 0 6px; }
+  #reset { color: var(--danger); }
+  #status { position: fixed; left: 12px; right: 12px; bottom: max(12px, env(safe-area-inset-bottom)); padding: 10px 12px; border-radius: 10px; background: var(--danger); color: #fff; text-align: center; font-weight: 700; }
+  #pinScreen { max-width: 360px; margin: 18vh auto 0; text-align: center; }
+  #pinScreen input { font: inherit; font-size: 32px; letter-spacing: 0.4em; text-align: center; width: 100%; padding: 12px; border-radius: 12px; border: 1px solid var(--line); background: var(--surface); color: var(--text); }
+  #pinScreen button { width: 100%; margin-top: 12px; background: var(--accent); color: #111; border-color: var(--accent); }
+  #pinMsg { color: var(--accent); min-height: 1.4em; }
+  [hidden] { display: none !important; }
+</style>
+</head>
+<body>
+<section id="pinScreen" hidden>
+  <h1>EkidongoMIDI remote</h1>
+  <p>Enter the PIN shown in EkidongoMIDI (Settings › Phone remote).</p>
+  <form id="pinForm"><input id="pinInput" inputmode="numeric" autocomplete="one-time-code" maxlength="8" aria-label="PIN"><button>Connect</button></form>
+  <p id="pinMsg" role="status"></p>
+</section>
+<main id="remote" hidden>
+  <header><span id="style">…</span><span id="tempo"></span></header>
+  <div class="now">
+    <div class="now-row"><span id="section">Stopped</span><span id="chord"></span></div>
+    <div id="next"></div>
+    <div class="beats" id="beats"></div>
+    <div id="song" hidden></div>
+  </div>
+  <div class="grid g3">
+    <button data-a="syncStart">Sync Start</button>
+    <button id="startStop" data-a="startStop">Start</button>
+    <button data-a="acmp">ACMP</button>
+  </div>
+  <div class="grid g4">
+    <button data-a="mainA">A</button><button data-a="mainB">B</button><button data-a="mainC">C</button><button data-a="mainD">D</button>
+  </div>
+  <div class="grid g4">
+    <button data-a="intro">Intro</button><button data-a="fill">Fill</button><button data-a="break">Break</button><button data-a="ending">Ending</button>
+  </div>
+  <div class="grid g3">
+    <button data-a="fade">Fade</button><button data-a="tapTempo">Tap tempo</button><button id="reset" data-a="reset">Reset sound</button>
+  </div>
+  <h2>Registrations</h2>
+  <div class="grid g4" id="regs"></div>
+  <div id="songs" hidden>
+    <h2>Songs</h2>
+    <div class="grid g2"><button data-a="prevSong">◀ Previous</button><button data-a="nextSong">Next ▶</button></div>
+  </div>
+</main>
+<div id="status" role="status" hidden></div>
+<script>
+(() => {
+  const $ = (id) => document.getElementById(id);
+  const fromLink = new URLSearchParams(location.hash.slice(1)).get('pin');
+  if (fromLink) { localStorage.setItem('ekidongo.remotePin', fromLink); history.replaceState(null, '', location.pathname); }
+  let pin = localStorage.getItem('ekidongo.remotePin') || '';
+  let failures = 0;
+
+  const regs = $('regs');
+  for (let i = 0; i < 8; i++) {
+    const b = document.createElement('button');
+    b.className = 'reg empty';
+    b.dataset.a = 'reg';
+    b.dataset.n = String(i);
+    b.innerHTML = '<b>' + (i + 1) + '</b><span>empty</span>';
+    regs.append(b);
+  }
+
+  function showPin(msg) {
+    $('remote').hidden = true;
+    $('pinScreen').hidden = false;
+    $('pinMsg').textContent = msg || '';
+    $('pinInput').focus();
+  }
+  $('pinForm').addEventListener('submit', (e) => {
+    e.preventDefault();
+    pin = $('pinInput').value.trim();
+    localStorage.setItem('ekidongo.remotePin', pin);
+    $('pinMsg').textContent = 'Connecting…';
+    poll();
+  });
+
+  function status(text) { $('status').hidden = !text; $('status').textContent = text || ''; }
+
+  async function api(path, body) {
+    const r = await fetch(path, body
+      ? { method: 'POST', headers: { 'X-Pin': pin, 'Content-Type': 'application/json' }, body: JSON.stringify(body) }
+      : { headers: { 'X-Pin': pin }, cache: 'no-store' });
+    if (r.status === 403) { showPin(pin ? 'That PIN is not right.' : ''); throw new Error('pin'); }
+    if (r.status === 429) { showPin('Too many wrong PINs: wait half a minute.'); throw new Error('pin'); }
+    if (!r.ok) throw new Error(String(r.status));
+    return r;
+  }
+
+  document.addEventListener('click', (e) => {
+    const b = e.target.closest('button[data-a]');
+    if (!b) return;
+    if (navigator.vibrate) navigator.vibrate(15);
+    const body = { action: b.dataset.a };
+    if (b.dataset.n) body.n = Number(b.dataset.n);
+    api('/action', body).then(() => setTimeout(poll, 60)).catch(() => {});
+  });
+
+  function render(s) {
+    $('pinScreen').hidden = true;
+    $('remote').hidden = false;
+    if (!s.ready) { $('style').textContent = 'EkidongoMIDI is starting…'; return; }
+    $('style').textContent = s.style;
+    $('tempo').textContent = Math.round(s.tempo) + ' BPM';
+    $('section').textContent = s.section;
+    $('chord').textContent = s.chord || '';
+    $('next').textContent = s.next || '';
+    $('startStop').textContent = s.running ? 'Stop' : 'Start';
+    const beats = $('beats');
+    if (beats.childElementCount !== s.beatsPerBar) beats.innerHTML = '<span></span>'.repeat(s.beatsPerBar);
+    [...beats.children].forEach((d, i) => (d.className = s.running && s.beat === i ? (i === 0 ? 'on first' : 'on') : ''));
+    document.querySelectorAll('button[data-a]').forEach((b) => {
+      const a = b.dataset.a;
+      if (a === 'reg') return;
+      const light = s.lights[a] || 'off';
+      b.classList.toggle('on', light === 'on');
+      b.classList.toggle('blink', light === 'blink');
+      if (a in s.available) b.disabled = !s.available[a];
+    });
+    s.regs.forEach((name, i) => {
+      const b = regs.children[i];
+      b.classList.toggle('empty', !name);
+      b.disabled = !name;
+      b.querySelector('span').textContent = name || 'empty';
+    });
+    $('songs').hidden = !s.song;
+    $('song').hidden = !s.song;
+    if (s.song) {
+      $('song').textContent = 'Song ' + (s.song.pos + 1) + ' of ' + s.song.count + ': ' + s.song.title;
+      document.querySelector('[data-a=prevSong]').disabled = s.song.pos <= 0;
+      document.querySelector('[data-a=nextSong]').disabled = s.song.pos >= s.song.count - 1;
+    }
+  }
+
+  let timer = 0;
+  async function poll() {
+    clearTimeout(timer);
+    try {
+      const r = await api('/state');
+      render(await r.json());
+      failures = 0;
+      status('');
+    } catch (e) {
+      if (e.message === 'pin') return;
+      if (++failures > 2) status('Lost EkidongoMIDI: is the phone remote still on, and the phone on the same Wi-Fi?');
+    }
+    timer = setTimeout(poll, document.hidden ? 2000 : 350);
+  }
+  document.addEventListener('visibilitychange', () => { if (!document.hidden) poll(); });
+  if (pin) poll(); else showPin();
+})();
+</script>
+</body>
+</html>

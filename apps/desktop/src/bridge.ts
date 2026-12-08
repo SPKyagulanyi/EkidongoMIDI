@@ -27,6 +27,10 @@ export const disconnectPorts = () => invoke<void>('disconnect');
 /** The optional pedals / controller input (null closes it). Its messages arrive as "control-in". */
 /** Opens the pedals / controller device; resolves to its output (for the lights), if it has one. */
 export const connectController = (input: string | null) => invoke<string | null>('connect_controller', { input });
+/** Phone remote: start (with its PIN), stop, and the band's state for the phone (JSON). */
+export const startRemote = (pin: string) => invoke<{ url: string; qr: string }>('start_remote', { pin });
+export const stopRemote = () => invoke<void>('stop_remote');
+export const remoteState = (json: string) => invoke<void>('remote_state', { json });
 export const controllerSend = (messages: number[][]) => invoke<void>('controller_send', { messages });
 export const panicNow = () => invoke<void>('panic');
 export const writeSetupFile = (path: string, contents: string) => invoke<void>('write_setup_file', { path, contents });

@@ -16,21 +16,21 @@ All of this round is committed (see `git log`). Commit or push only when the use
 | fix | Stopping take playback flushes the queue and silences (no ringing) | `desktop/src/recording/playback.ts` |
 | D3 | Newly plugged-in keyboard: connect / ask in a banner / switch (setting) | `src-tauri/src/ports.rs`, `desktop/src/connection/new-keyboard*.ts` |
 | C6 | Controller lights: learned pads/buttons lit (on = playing, blink = queued), off switch in Settings | `desktop/src/controls/lights*.ts`, `src-tauri/src/controller.rs` |
+| C5 | Phone remote: LAN page with QR + PIN, sections, registrations, songs | `src-tauri/src/remote/`, `desktop/src/remote/` |
 | C1 | Chord chart → backing track, ▶ Play chart, Save backing as MIDI | `engine/src/song/chart.ts`, `engine/src/play/song-driver.ts`, `engine/src/record/song-take.ts`, `desktop/src/song-player/` |
 
 Skipped at the user's request: B4 (Luganda/Swahili interface), for later.
 
-Checks at the end of the session (8 Dec, after C6): 333 TypeScript tests and the Rust tests pass; typecheck, lint and
+Checks at the end of the session (8 Dec, after C5): 337 TypeScript tests and the Rust tests pass; typecheck, lint and
 clippy are clean. Checked on the FP-30X: take audio (44.1 kHz, peak -2.4 dBFS), stop silences within
 0.25 s, chart chords land on the written beats. D3 was checked only with a simulated plug-in (no second
 keyboard to hand).
 
 ## Next, in order
 
-1. **C5 Phone remote** (LAN web server in Rust, off by default, QR code + PIN).
-2. **C4** style imports (needs sample files from the user), **C2** audio loops, **C3** VST/CLAP.
-3. C6 needs a check with a real pad controller (none to hand on 8 Dec).
-4. D1, D2, D4 need the user (piano sessions, a signing certificate purchase, real footswitch).
+1. **C4** style imports (needs sample files from the user), **C2** audio loops, **C3** VST/CLAP.
+2. Checks that need hardware: C6 with a real pad controller, C5 from a real phone (Windows Firewall asks the first time).
+3. D1, D2, D4 need the user (piano sessions, a signing certificate purchase, real footswitch).
 
 ## Clean-ups done (7 Dec 2026)
 
@@ -46,6 +46,7 @@ features should go in their own files.
 
 ## Working notes
 
+- Phone remote by hand: `curl -H "X-Pin: <pin>" http://<lan-ip>:8765/state` shows what the phone sees; POST `/action` with `{"action":"mainB"}` presses a button.
 - Run the dev app with DevTools: in `apps/desktop`,
   `WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS="--remote-debugging-port=9240" pnpm tauri dev`.
   In dev builds `window.__ekidongo` gives `engine()`, `status()`, `now()` and more.
