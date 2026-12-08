@@ -17,19 +17,20 @@ All of this round is committed (see `git log`). Commit or push only when the use
 | D3 | Newly plugged-in keyboard: connect / ask in a banner / switch (setting) | `src-tauri/src/ports.rs`, `desktop/src/connection/new-keyboard*.ts` |
 | C6 | Controller lights: learned pads/buttons lit (on = playing, blink = queued), off switch in Settings | `desktop/src/controls/lights*.ts`, `src-tauri/src/controller.rs` |
 | C5 | Phone remote: LAN page with QR + PIN, sections, registrations, songs | `src-tauri/src/remote/`, `desktop/src/remote/` |
+| C2 | Audio loops (percussion WAVs) in styles, sliced so they follow tempo | `engine/src/audio/`, `engine/src/play/loop-events.ts`, `desktop/src/loops/`, `desktop/src/styles/recorder/audio-loop.ts`, `src-tauri/src/loops.rs` |
 | C1 | Chord chart → backing track, ▶ Play chart, Save backing as MIDI | `engine/src/song/chart.ts`, `engine/src/play/song-driver.ts`, `engine/src/record/song-take.ts`, `desktop/src/song-player/` |
 
 Skipped at the user's request: B4 (Luganda/Swahili interface), for later.
 
-Checks at the end of the session (8 Dec, after C5): 337 TypeScript tests and the Rust tests pass; typecheck, lint and
+Checks at the end of the session (8 Dec, after C2): 351 TypeScript tests and the Rust tests pass; typecheck, lint and
 clippy are clean. Checked on the FP-30X: take audio (44.1 kHz, peak -2.4 dBFS), stop silences within
 0.25 s, chart chords land on the written beats. D3 was checked only with a simulated plug-in (no second
 keyboard to hand).
 
 ## Next, in order
 
-1. **C4** style imports (needs sample files from the user), **C2** audio loops, **C3** VST/CLAP.
-2. Checks that need hardware: C6 with a real pad controller, C5 from a real phone (Windows Firewall asks the first time).
+1. **C4** style imports (needs sample files from the user), **C3** VST/CLAP.
+2. Checks that need hardware: C6 with a real pad controller, C5 from a real phone (Windows Firewall asks the first time), C2 by ear on the piano (does the loop land with the MIDI drums?).
 3. D1, D2, D4 need the user (piano sessions, a signing certificate purchase, real footswitch).
 
 ## Clean-ups done (7 Dec 2026)
@@ -46,6 +47,7 @@ features should go in their own files.
 
 ## Working notes
 
+- DevTools `import('/src/…')` can return a second copy of a module: import the `?t=` URL listed in `performance.getEntriesByType('resource')` to reach the app's own (needed for `loops/host.ts`).
 - Phone remote by hand: `curl -H "X-Pin: <pin>" http://<lan-ip>:8765/state` shows what the phone sees; POST `/action` with `{"action":"mainB"}` presses a button.
 - Run the dev app with DevTools: in `apps/desktop`,
   `WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS="--remote-debugging-port=9240" pnpm tauri dev`.

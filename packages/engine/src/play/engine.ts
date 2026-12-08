@@ -57,6 +57,11 @@ export class ArrangerEngine {
     if (config.harmony) this.harmony.configure(config.harmony, now);
   }
 
+  /** The style loaded now (the recorder's working copy while it is open). */
+  get style(): Style {
+    return this.player.style;
+  }
+
   get settings(): Readonly<EngineConfig> {
     return this.config;
   }
@@ -103,7 +108,7 @@ export class ArrangerEngine {
 
   /** Expression (CC11) on every style channel: used for fades. */
   private expression(t: number, value: number): MidiEvent[] {
-    return this.player.style.parts.map((p) => ({ t, data: [0xb0 | (p.channel - 1), 11, value] }));
+    return [...this.player.style.parts.map((p) => ({ t, data: [0xb0 | (p.channel - 1), 11, value] })), ...this.player.audioLevel(t, value)];
   }
 
   private stopNow(now: number): void {

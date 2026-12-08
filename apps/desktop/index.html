@@ -60,6 +60,9 @@
             <button id="sfTest" class="secondary" hidden>Play a test chord</button>
           </div>
           <p id="sfMsg" class="msg" role="status"></p>
+          <h3>Audio loops</h3>
+          <p class="muted small">Styles with an audio loop (a recorded percussion loop, added under Record a part) play it through Windows' speaker too. They already start early by the speaker's own delay; if a loop still lands late or early against the band, fine-tune it here (negative starts it earlier).</p>
+          <label>Audio loop timing (ms) <input id="loopOffset" type="number" min="-200" max="200" step="5" style="width: 90px" /></label>
         </section>
         <section class="panel">
           <h2>Playing</h2>
@@ -528,6 +531,23 @@
             <label>From bar <select id="midiFromBar"></select></label>
             <button id="midiUse" class="secondary">Use these notes</button>
           </div>
+        </section>
+
+        <section class="panel" aria-labelledby="loopTitle">
+          <h2 id="loopTitle">4. Audio loop</h2>
+          <p class="muted small">Add a recorded percussion loop (a WAV file): real drums, ngoma or shakers under the band. EkidongoMIDI finds its hits, so it follows any tempo. It plays through Windows' speaker and does not change with the chords.</p>
+          <button id="loopChoose" class="secondary">Choose a WAV loop…</button>
+          <div id="loopNew" hidden>
+            <p id="loopInfo"></p>
+            <label>The loop lasts <select id="loopBars"></select></label>
+            <fieldset class="loop-sections"><legend>Play it in</legend><div id="loopSections" class="row wrap"></div></fieldset>
+            <div class="row wrap">
+              <button id="loopAdd" class="primary">Add the loop</button>
+              <button id="loopCancel" class="secondary">Cancel</button>
+            </div>
+          </div>
+          <ul id="loopList" class="plain loop-list"></ul>
+          <p id="loopMsg" class="msg" role="status"></p>
         </section>
       </div>
     </main>

@@ -18,6 +18,7 @@ mod builtin_sound;
 mod connection;
 mod controller;
 mod files;
+mod loops;
 mod ports;
 mod recordings;
 mod recovery;
@@ -88,6 +89,8 @@ pub fn run() {
             connection::connect,
             controller::connect_controller,
             controller::controller_send,
+            loops::import_loop_audio,
+            loops::read_loop_audio,
             remote::start_remote,
             remote::stop_remote,
             remote::remote_state,

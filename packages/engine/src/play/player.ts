@@ -7,16 +7,21 @@
  * Invariants (tested): every note-on gets exactly one note-off; stop() silences everything it started.
  */
 import { makeChord, type Chord } from '../chords.ts';
-import { barTicks, type NoteEvent, type Part, type SectionId, type Style } from '../style/schema.ts';
+import { barTicks, type AudioPart, type NoteEvent, type Part, type SectionId, type Style } from '../style/schema.ts';
 import { Arrangement, type ArrangementSnapshot, type MainId } from './arrangement.ts';
 import { DEFAULT_SECTION_LEVELS, MIX_CC, NEUTRAL_TONE, sectionGroup, UNITY_LEVEL, type SectionGroup } from './mix.ts';
+import { loopEvents, type AudioCue } from './loop-events.ts';
 import { repitchNote, type SourceChord } from './repitch.ts';
 
 export interface MidiEvent {
   /** Absolute time in ms on the caller's clock. */
   t: number;
+  /** The MIDI message (empty for an audio loop's event). */
   data: number[];
+  /** An audio loop's slice, stop or level: for the loop player, never sent as MIDI. */
+  audio?: AudioCue;
 }
+
 
 interface Sounding {
   ch: number;
@@ -36,6 +41,7 @@ const RETRIGGER_MIN_MS = 120;
 export class StylePlayer {
   readonly arrangement: Arrangement;
   private readonly parts: Map<string, Part>;
+  private readonly audioParts: Map<string, AudioPart>;
   private readonly src: SourceChord;
   private chord: Chord = makeChord(0, '');
   private tempo: number;
@@ -49,6 +55,11 @@ export class StylePlayer {
   private readonly muted = new Set<string>();
   private sectionLevels: Record<SectionGroup, number> = { ...DEFAULT_SECTION_LEVELS };
   private velocityGain = new Map<string, number>();
+  /** Audio loops' level messages (fades): 0-127 like Expression. */
+  audioLevel(t: number, value: number): MidiEvent[] {
+    return [...this.audioParts.values()].map((a) => ({ t, data: [], audio: { part: a.id, level: value / 127 } }));
+  }
+
   /** Bars since the start (0 = the first); the song player counts on it. */
   private bar = 0;
   private hookedBar = -1;
@@ -61,6 +72,7 @@ export class StylePlayer {
   constructor(style: Style) {
     this.style = style;
     this.parts = new Map(style.parts.map((p) => [p.id, p]));
+    this.audioParts = new Map((style.audioParts ?? []).map((a) => [a.id, a]));
     const q = makeChord(style.sourceChord.root, style.sourceChord.quality);
     this.src = { root: q.root, intervals: q.intervals };
     this.tempo = style.tempo;
@@ -141,6 +153,7 @@ export class StylePlayer {
   setMuted(partId: string, muted: boolean, now: number): void {
     if (muted) {
       this.muted.add(partId);
+      if (this.audioParts.has(partId)) this.immediate.push({ t: now, data: [], audio: { part: partId, stop: true } });
       this.sounding = this.sounding.filter((s) => {
         if (s.part.id !== partId) return true;
         this.immediate.push({ t: now, data: [0x80 | s.ch, s.note, 0] });
@@ -222,6 +235,7 @@ export class StylePlayer {
     for (const s of this.sounding) out.push({ t: now, data: [0x80 | s.ch, s.note, 0] });
     this.sounding = [];
     for (const p of this.style.parts) out.push({ t: now, data: [0xb0 | (p.channel - 1), 123, 0] });
+    for (const a of this.audioParts.values()) out.push({ t: now, data: [], audio: { part: a.id, stop: true } });
     if (this.running) this.arrangement.stop();
     this.running = false;
     this.cues = [];
@@ -336,6 +350,11 @@ export class StylePlayer {
     const hi = lo + this.barLen;
     const level = this.sectionLevels[sectionGroup(snap.section)] / UNITY_LEVEL;
     for (const [partId, events] of Object.entries(sec.phrases)) {
+      const loop = this.audioParts.get(partId);
+      if (loop && !this.muted.has(partId)) {
+        out.push(...loopEvents(loop, events, { lo, hi, from, to, level, barStart: this.barStart, ms: (t) => this.ms(t), ppq: this.style.ppq }));
+        continue;
+      }
       const part = this.parts.get(partId);
       if (!part || this.muted.has(partId)) continue;
       const gain = level * (this.velocityGain.get(partId) ?? 1);

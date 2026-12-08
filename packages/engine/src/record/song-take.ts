@@ -4,6 +4,7 @@
  * MIDI file (Band-in-a-Box's "save as MIDI").
  */
 import { ArrangerEngine, type EngineConfig } from '../play/engine.ts';
+import { midiOnly } from '../play/loop-events.ts';
 import type { MidiEvent } from '../play/player.ts';
 import type { SongChart } from '../song/chart.ts';
 import type { Style } from '../style/schema.ts';
@@ -32,7 +33,7 @@ export function renderSongTake(style: Style, chart: SongChart, o: SongTakeOption
   let t = 0;
   do {
     t += STEP_MS;
-    rec.add(engine.tick(t));
+    rec.add(midiOnly(engine.tick(t))); // audio loops have no MIDI to write
   } while ((engine.status(t).running || t < LEAD_MS * 2) && t < MAX_MS);
   return rec.finish(t, o.name, o.recordedAt);
 }

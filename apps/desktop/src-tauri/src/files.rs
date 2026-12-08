@@ -34,7 +34,7 @@ pub fn read_setup_file(path: String) -> Result<String, String> {
 }
 
 /// The player's own styles live in the app's data folder (e.g. %APPDATA%\com.ekidongomidi.desktop\styles).
-fn styles_dir(app: &AppHandle) -> Result<std::path::PathBuf, String> {
+pub(crate) fn styles_dir(app: &AppHandle) -> Result<std::path::PathBuf, String> {
     let dir = app.path().app_data_dir().map_err(|e| e.to_string())?.join("styles");
     std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
     Ok(dir)

@@ -47,6 +47,23 @@ Source of truth: `packages/engine/src/style/schema.ts` (Zod). This page explains
 | `ntt` | Note transposition table: `bypass` (drums), `melody`, `chord`, `bass`, `melodic-minor`, `dorian` |
 | `noteRange` | Optional low/high limit that re-pitched notes fold into |
 
+## Audio loops (optional)
+
+`audioParts` adds recorded percussion loops (WAV files in the styles folder's `audio` subfolder):
+
+```jsonc
+"audioParts": [
+  { "id": "loop-1", "name": "Ngoma", "file": "loop-1a2b3c4d5e6f.wav",
+    "sourceTempo": 100,             // the loop's own tempo (from its length in bars)
+    "slices": [0, 0.597, 1.194],    // where each hit's slice starts, in seconds
+    "volume": 100 }
+]
+```
+
+In a section's `phrases`, an audio part's events are slice numbers: `n` is the slice (0 = the first), `v` its
+level (100 = as recorded), `d` its length in ticks. They play on the style's beat at any tempo, through
+fills and breaks like any part, and never follow the chord. Added from Record a part › 4. Audio loop.
+
 ## Events
 
 `t` start tick in the section, `n` MIDI note (over the source chord), `v` velocity 1–127, `d` duration in ticks. A bar is `ppq * 4 * num / den` ticks (1920 in 4/4, 2880 in 12/8).

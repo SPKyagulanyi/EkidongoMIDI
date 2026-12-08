@@ -13,6 +13,7 @@ import {
   type ArrangerEngine, type MidiEvent, type NoteEvent, type Part, type SectionId, type Style,
 } from '@ekidongo/engine';
 import { readMidiFile, saveUserStyle, writeSetupFile } from '../../bridge.ts';
+import { initLoopPanel } from './audio-loop.ts';
 import { startPass } from './pass.ts';
 
 export interface RecorderContext {
@@ -96,6 +97,7 @@ export function createRecorder(ctx: RecorderContext) {
     history = [];
     take = null;
     dirty = false;
+    loopPanel.reset();
     load();
     render();
     status('Ready.');
@@ -147,6 +149,7 @@ export function createRecorder(ctx: RecorderContext) {
     $<HTMLButtonElement>('recUndo').disabled = history.length === 0;
     $('recRecord').textContent = busy ? '■ Stop recording' : '● Record';
     $('recRecord').classList.toggle('recording', busy);
+    loopPanel.render();
   }
 
   function change(next: Style) {
@@ -301,6 +304,13 @@ export function createRecorder(ctx: RecorderContext) {
     status(`${phrase.length} notes ready from the MIDI file. Keep or discard them.`);
     render();
   }
+
+  const loopPanel = initLoopPanel({
+    working: () => working,
+    change,
+    section: () => sel('recSection').value as SectionId,
+    sectionLabel: (id) => SECTION_LABELS[id],
+  });
 
   // ----- events -----
   $('recRecord').addEventListener('click', () => void record());

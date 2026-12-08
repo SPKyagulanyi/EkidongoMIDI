@@ -9,6 +9,7 @@ import { reportError } from '../observability.ts';
 import { KEYS } from '../storage.ts';
 import { $ } from '../ui/dom.ts';
 import { loadStyles } from './bundled.ts';
+import { preloadLoops } from '../loops/host.ts';
 import { applyStyleVolume } from './volume.ts';
 
 const { styles, errors } = loadStyles();
@@ -73,6 +74,7 @@ export function selectStyle(i: number): void {
   catalog.index = i;
   const tempo = status()?.tempo;
   // A playing band carries straight on with the new style.
+  preloadLoops(style);
   engine.loadStyle(style, rustNow(), { keepPlaying: true });
   if (app.tempoLock && tempo) command({ type: 'tempo', bpm: tempo });
   applyStyleVolume(style.id);

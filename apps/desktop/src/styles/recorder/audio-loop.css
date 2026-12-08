@@ -1,0 +1,4 @@
+/* Recorder › 4. Audio loop */
+.loop-sections { border: 1px solid var(--line); border-radius: 10px; margin: 10px 0; padding: 6px 12px 10px; }
+.loop-sections legend { color: var(--muted); padding: 0 6px; }
+.loop-list li { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 8px 0; border-bottom: 1px solid var(--line); }

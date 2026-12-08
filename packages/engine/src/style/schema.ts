@@ -71,6 +71,25 @@ export const PartSchema = z.object({
 });
 export type Part = z.infer<typeof PartSchema>;
 
+/**
+ * An audio loop (C2): a recorded percussion loop (WAV) cut into slices at its hits. In a section's
+ * phrases its notes are slice numbers (n = slice index, v = level, d = the slice's length), so fills,
+ * breaks, tempo and mute treat it like any other part. It never follows the chord.
+ */
+export const AudioPartSchema = z.object({
+  id: slug,
+  name: z.string().min(1),
+  /** The WAV's file name in the styles' audio folder. */
+  file: z.string().regex(/^[a-z0-9][a-z0-9-]*\.wav$/, 'a file name like loop-1a2b.wav'),
+  /** The loop's own tempo (from its length and bars). */
+  sourceTempo: z.number().min(20).max(400),
+  /** Where each slice starts, in seconds from the start of the file, rising. */
+  slices: z.array(z.number().min(0)).min(1).max(128),
+  /** 0-127, like a part's volume. */
+  volume: midi7.default(100),
+});
+export type AudioPart = z.infer<typeof AudioPartSchema>;
+
 export const SectionSchema = z.object({
   bars: z.number().int().min(1).max(16),
   /** Phrases keyed by part id. A part missing here is silent in this section. */
@@ -101,6 +120,8 @@ export const StyleSchema = z
     credits: z.array(z.object({ name: z.string(), role: z.string() })).default([]),
     license: z.string().min(1),
     parts: z.array(PartSchema).min(1),
+    /** Audio loops (optional; most styles have none). */
+    audioParts: z.array(AudioPartSchema).optional(),
     sections: z.partialRecord(z.enum(SECTION_IDS), SectionSchema),
   })
   .superRefine((s, ctx) => {
@@ -122,6 +143,14 @@ export const StyleSchema = z
       channels.add(p.channel);
     });
 
+    const sliceCount = new Map<string, number>();
+    (s.audioParts ?? []).forEach((a, i) => {
+      if (ids.has(a.id)) issue(`duplicate part id "${a.id}"`, ['audioParts', i, 'id']);
+      if (a.slices.some((t, j) => j > 0 && t <= a.slices[j - 1]!)) issue('slices must rise', ['audioParts', i, 'slices']);
+      ids.add(a.id);
+      sliceCount.set(a.id, a.slices.length);
+    });
+
     if (!s.sections.mainA) issue('a style needs at least a mainA section', ['sections']);
 
     const barTicks = (s.ppq * 4 * s.timeSignature[0]) / s.timeSignature[1];
@@ -132,6 +161,8 @@ export const StyleSchema = z
         if (!ids.has(pid)) issue(`phrase for unknown part "${pid}"`, ['sections', sid, 'phrases', pid]);
         events.forEach((e, i) => {
           if (e.t >= len) issue(`event starts after the section ends (${e.t} >= ${len})`, ['sections', sid, 'phrases', pid, i]);
+          const slices = sliceCount.get(pid);
+          if (slices !== undefined && e.n >= slices) issue(`slice ${e.n} does not exist`, ['sections', sid, 'phrases', pid, i]);
         });
       }
     }

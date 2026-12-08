@@ -40,6 +40,9 @@ export async function listUserStyles(): Promise<string[]> {
   const raw = await invoke<ArrayBuffer>('list_user_styles');
   return new TextDecoder().decode(raw).split('').filter((t) => t.trim() !== '');
 }
+/** Audio loops: copy a chosen WAV into the styles' audio folder (returns its stored name), and read one. */
+export const importLoopAudio = (path: string) => invoke<string>('import_loop_audio', { path });
+export const readLoopAudio = (name: string) => invoke<ArrayBuffer>('read_loop_audio', { name });
 export const saveUserStyle = (id: string, json: string) => invoke<void>('save_user_style', { id, json });
 export const deleteUserStyle = (id: string) => invoke<void>('delete_user_style', { id });
 /** Every Yamaha style file in a folder, subfolders included. */
@@ -126,8 +129,17 @@ let reportedFail = 0;
 const sendTaps: ((events: readonly MidiEvent[]) => void)[] = [];
 export const onSend = (f: (events: readonly MidiEvent[]) => void) => void sendTaps.push(f);
 
+/** Where audio loop events go (the loop player); they are never sent as MIDI. */
+let loopSink: ((events: MidiEvent[]) => void) | null = null;
+export const setLoopSink = (f: (events: MidiEvent[]) => void) => void (loopSink = f);
+
 export function send(events: MidiEvent[]): void {
   if (events.length === 0) return;
+  if (events.some((e) => e.audio)) {
+    loopSink?.(events.filter((e) => e.audio));
+    events = events.filter((e) => !e.audio);
+    if (events.length === 0) return;
+  }
   if (!events.every(valid)) {
     if (!reportedBad) logEvent('error', `dropped invalid MIDI events, e.g. ${JSON.stringify(events.find((e) => !valid(e)))}`);
     reportedBad = true;

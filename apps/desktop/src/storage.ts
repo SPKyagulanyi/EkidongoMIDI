@@ -13,6 +13,7 @@ export const KEYS = {
   controller: 'ekidongo.controllerPort',
   controllerLights: 'ekidongo.controllerLights',
   remoteOn: 'ekidongo.remoteOn',
+  loopOffset: 'ekidongo.loopOffset',
   remotePin: 'ekidongo.remotePin',
   eq: 'ekidongo.eq',
   resume: 'ekidongo.resume',
