@@ -1,0 +1,26 @@
+.plugin-part {
+  display: grid;
+  grid-template-columns: minmax(0, 1.2fr) minmax(0, 1.5fr) auto minmax(0, 1fr);
+  gap: 8px;
+  align-items: center;
+  margin: 6px 0;
+}
+.plugin-part-name,
+.plugin-part-state {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.plugin-part select {
+  min-width: 0;
+}
+.plugin-part-state {
+  font-size: 0.85em;
+  opacity: 0.75;
+}
+.plugin-part-state.bad {
+  color: var(--danger);
+  opacity: 1;
+  white-space: normal;
+}

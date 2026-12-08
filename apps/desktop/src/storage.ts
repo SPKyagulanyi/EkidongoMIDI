@@ -14,6 +14,9 @@ export const KEYS = {
   controllerLights: 'ekidongo.controllerLights',
   remoteOn: 'ekidongo.remoteOn',
   loopOffset: 'ekidongo.loopOffset',
+  /** Style parts played by plugin instruments, and the plugins last found. */
+  pluginParts: 'ekidongo.pluginParts',
+  pluginList: 'ekidongo.pluginList',
   remotePin: 'ekidongo.remotePin',
   eq: 'ekidongo.eq',
   resume: 'ekidongo.resume',

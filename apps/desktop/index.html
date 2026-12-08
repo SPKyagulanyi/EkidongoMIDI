@@ -65,6 +65,13 @@
           <label>Audio loop timing (ms) <input id="loopOffset" type="number" min="-200" max="200" step="5" style="width: 90px" /></label>
         </section>
         <section class="panel">
+          <h2>Plugin instruments</h2>
+          <p class="muted small">Play any part of a style with a CLAP instrument plugin (for example the free Surge XT) instead of the keyboard's own sound. It plays through Windows' speaker, like the built-in sound. Each plugin has its own window to choose its sound; the choice is kept with the style.</p>
+          <div class="row"><button id="pluginFind" class="secondary">Find plugins</button></div>
+          <div id="pluginParts"></div>
+          <p id="pluginMsg" class="msg" role="status"></p>
+        </section>
+        <section class="panel">
           <h2>Playing</h2>
           <label>Chord detection
             <select id="chordMode">

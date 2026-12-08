@@ -18,6 +18,7 @@ All of this round is committed (see `git log`). Commit or push only when the use
 | C6 | Controller lights: learned pads/buttons lit (on = playing, blink = queued), off switch in Settings | `desktop/src/controls/lights*.ts`, `src-tauri/src/controller.rs` |
 | C5 | Phone remote: LAN page with QR + PIN, sections, registrations, songs | `src-tauri/src/remote/`, `desktop/src/remote/` |
 | C2 | Audio loops (percussion WAVs) in styles, sliced so they follow tempo | `engine/src/audio/`, `engine/src/play/loop-events.ts`, `desktop/src/loops/`, `desktop/src/styles/recorder/audio-loop.ts`, `src-tauri/src/loops.rs` |
+| C3 | Plugin instruments (CLAP), in a separate host program; tried with Surge XT | `src-tauri/src/bin/ekidongo-plugin-host/`, `src-tauri/src/plugins.rs`, `desktop/src/plugins/` |
 | C1 | Chord chart → backing track, ▶ Play chart, Save backing as MIDI | `engine/src/song/chart.ts`, `engine/src/play/song-driver.ts`, `engine/src/record/song-take.ts`, `desktop/src/song-player/` |
 
 Skipped at the user's request: B4 (Luganda/Swahili interface), for later.
@@ -29,7 +30,7 @@ keyboard to hand).
 
 ## Next, in order
 
-1. **C4** style imports (needs sample files from the user), **C3** VST/CLAP.
+1. **C4** style imports (needs sample files from the user). C3 follow-ups: click test in a plugin window, VST3, installer check.
 2. Checks that need hardware: C6 with a real pad controller, C5 from a real phone (Windows Firewall asks the first time), C2 by ear on the piano (does the loop land with the MIDI drums?).
 3. D1, D2, D4 need the user (piano sessions, a signing certificate purchase, real footswitch).
 
@@ -54,6 +55,7 @@ features should go in their own files.
   In dev builds `window.__ekidongo` gives `engine()`, `status()`, `now()` and more.
 - Record the piano's sound for checks: ffmpeg dshow `audio=Line (2- Roland Digital Piano)`, always with
   `-t`, never kill ffmpeg.
+- Surge XT 1.3.4 (portable, GPL) is installed in `%LOCALAPPDATA%\Programs\Common\CLAP\Surge Synth Team\` for C3 tests. The host answers `{"cmd":"meter"}` with the peak level and how many events came late: use it to check plugin sound without ears.
 - cpal must stay on 0.17 (0.18 clashes with midir's alsa-sys).
 - In this Windows shell, backslashes in heredocs and inline Python get mangled: use the Edit tool for
   strings with backslashes.

@@ -19,6 +19,7 @@ mod connection;
 mod controller;
 mod files;
 mod loops;
+mod plugins;
 mod ports;
 mod recordings;
 mod recovery;
@@ -44,6 +45,8 @@ pub(crate) struct AppState {
     pub(crate) controller_out: Mutex<Option<MidiOutputConnection>>,
     /// The phone remote's web server, while it is on.
     pub(crate) remote: Mutex<Option<remote::Server>>,
+    /// The plugin host program, while plugin instruments are in use.
+    pub(crate) plugin_host: Mutex<Option<plugins::HostProc>>,
     pub(crate) thru: Arc<RwLock<Thru>>,
     /** Set to stop a SoundFont download (the part already fetched is kept, to continue later). */
     pub(crate) cancel_download: std::sync::atomic::AtomicBool,
@@ -90,6 +93,11 @@ pub fn run() {
             controller::connect_controller,
             controller::controller_send,
             loops::import_loop_audio,
+            plugins::plugin_host_start,
+            plugins::plugin_host_send,
+            plugins::plugin_host_events,
+            plugins::plugin_host_stop,
+            plugins::plugin_files,
             loops::read_loop_audio,
             remote::start_remote,
             remote::stop_remote,

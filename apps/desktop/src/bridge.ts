@@ -32,7 +32,13 @@ export const startRemote = (pin: string) => invoke<{ url: string; qr: string }>(
 export const stopRemote = () => invoke<void>('stop_remote');
 export const remoteState = (json: string) => invoke<void>('remote_state', { json });
 export const controllerSend = (messages: number[][]) => invoke<void>('controller_send', { messages });
-export const panicNow = () => invoke<void>('panic');
+/** Everything that must go quiet on a panic besides the keyboard (the plugin host). */
+const panicTaps: (() => void)[] = [];
+export const onPanic = (f: () => void) => void panicTaps.push(f);
+export const panicNow = () => {
+  for (const f of panicTaps) f();
+  return invoke<void>('panic');
+};
 export const writeSetupFile = (path: string, contents: string) => invoke<void>('write_setup_file', { path, contents });
 export const readSetupFile = (path: string) => invoke<string>('read_setup_file', { path });
 /** The player's saved styles as JSON texts (sent as one raw block: far faster than a list of strings). */
@@ -133,6 +139,10 @@ export const onSend = (f: (events: readonly MidiEvent[]) => void) => void sendTa
 let loopSink: ((events: MidiEvent[]) => void) | null = null;
 export const setLoopSink = (f: (events: MidiEvent[]) => void) => void (loopSink = f);
 
+/** Takes the events of parts that play through a plugin and returns the rest (see plugins/host.ts). */
+let pluginSplit: ((events: MidiEvent[]) => MidiEvent[]) | null = null;
+export const setPluginSplit = (f: (events: MidiEvent[]) => MidiEvent[]) => void (pluginSplit = f);
+
 export function send(events: MidiEvent[]): void {
   if (events.length === 0) return;
   if (events.some((e) => e.audio)) {
@@ -147,6 +157,10 @@ export function send(events: MidiEvent[]): void {
     if (events.length === 0) return;
   }
   for (const f of sendTaps) f(events);
+  if (pluginSplit) {
+    events = pluginSplit(events);
+    if (events.length === 0) return;
+  }
   if (sound) return sound.send(events, rustNow());
   invoke('schedule', { events }).catch((e) => {
     console.error('[bridge] schedule failed', e);

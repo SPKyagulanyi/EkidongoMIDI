@@ -8,6 +8,7 @@ import { app, status } from '../app.ts';
 import { readLoopAudio, rustNow, setLoopSink } from '../bridge.ts';
 import { KEYS } from '../storage.ts';
 import { $ } from '../ui/dom.ts';
+import { pluginLatencyMs } from '../plugins/host.ts';
 import { lookaheadFor } from './lookahead.ts';
 import { LoopPlayer } from './player.ts';
 
@@ -24,7 +25,10 @@ export function preloadLoops(style: Pick<Style, 'audioParts'> | undefined): void
 function fitLookahead(): void {
   const e = app.engine;
   if (!e) return;
-  const want = lookaheadFor(!!e.style.audioParts?.length && loops.running, loops.latencyMs, loops.offsetMs);
+  // Loops and plugin instruments both play through Windows' speaker, so the band works ahead by its delay.
+  const loopNeed = e.style.audioParts?.length && loops.running ? loops.latencyMs - loops.offsetMs : 0;
+  const pluginNeed = pluginLatencyMs();
+  const want = lookaheadFor(loopNeed > 0 || pluginNeed > 0, Math.max(loopNeed, pluginNeed), 0);
   if (e.settings.lookaheadMs !== want) e.command({ type: 'config', config: { lookaheadMs: want } }, rustNow());
 }
 

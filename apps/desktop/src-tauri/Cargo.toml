@@ -5,10 +5,17 @@ description = "EkidongoMIDI desktop app (Tauri shell with native MIDI delivery)"
 license = "GPL-3.0-or-later"
 edition = "2021"
 publish = false
+# The app; the plugin host (src/bin/ekidongo-plugin-host) is a second program.
+default-run = "ekidongomidi-desktop"
 
 [lib]
 name = "ekidongomidi_desktop_lib"
 crate-type = ["staticlib", "cdylib", "rlib"]
+
+# Named here (not only found in src/bin) so the installer packs it next to the app.
+[[bin]]
+name = "ekidongo-plugin-host"
+path = "src/bin/ekidongo-plugin-host/main.rs"
 
 [build-dependencies]
 tauri-build = { version = "2", features = [] }
@@ -31,4 +38,4 @@ qrcode = { version = "0.15.0", default-features = false, features = ["svg"] }
 
 # Built-in sound follows Windows' speaker: read its name (Core Audio), for the settings screen.
 [target.'cfg(windows)'.dependencies]
-windows = { version = "0.62", features = ["Win32_Media_Audio", "Win32_System_Com", "Win32_System_Com_StructuredStorage", "Win32_UI_Shell_PropertiesSystem", "Win32_Devices_FunctionDiscovery", "Win32_System_Variant", "Win32_Foundation", "Win32_System_SystemInformation"] }
+windows = { version = "0.62", features = ["Win32_Media_Audio", "Win32_System_Com", "Win32_System_Com_StructuredStorage", "Win32_UI_Shell_PropertiesSystem", "Win32_Devices_FunctionDiscovery", "Win32_System_Variant", "Win32_Foundation", "Win32_System_SystemInformation", "Win32_System_LibraryLoader", "Win32_UI_WindowsAndMessaging", "Win32_Graphics_Gdi", "Win32_UI_HiDpi"] }
