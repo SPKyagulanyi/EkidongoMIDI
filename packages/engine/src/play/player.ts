@@ -12,6 +12,7 @@ import { Arrangement, type ArrangementSnapshot, type MainId } from './arrangemen
 import { DEFAULT_SECTION_LEVELS, MIX_CC, NEUTRAL_TONE, sectionGroup, UNITY_LEVEL, type SectionGroup } from './mix.ts';
 import { loopEvents, type AudioCue } from './loop-events.ts';
 import { repitchNote, type SourceChord } from './repitch.ts';
+import { offFirst, SoundingNotes } from './sounding.ts';
 
 export interface MidiEvent {
   /** Absolute time in ms on the caller's clock. */
@@ -20,18 +21,6 @@ export interface MidiEvent {
   data: number[];
   /** An audio loop's slice, stop or level: for the loop player, never sent as MIDI. */
   audio?: AudioCue;
-}
-
-
-interface Sounding {
-  ch: number;
-  note: number;
-  /** When its note-on is (or was) sent; may be in the lookahead future. */
-  onAt: number;
-  offAt: number;
-  part: Part;
-  srcNote: number;
-  vel: number;
 }
 
 /** Sustained notes with less than this left are not re-pitched on a chord change. */
@@ -50,7 +39,7 @@ export class StylePlayer {
   /** A Fill or Break waits to start at this tick of the current bar (a beat), or null. */
   private switchTick: number | null = null;
   private renderedUntil = 0;
-  private sounding: Sounding[] = [];
+  private readonly notes = new SoundingNotes();
   private immediate: MidiEvent[] = [];
   private readonly muted = new Set<string>();
   private sectionLevels: Record<SectionGroup, number> = { ...DEFAULT_SECTION_LEVELS };
@@ -136,17 +125,12 @@ export class StylePlayer {
   setChord(chord: Chord, now: number): void {
     this.chord = chord;
     if (!this.running) return;
-    for (const s of [...this.sounding]) {
-      if (!this.sounding.includes(s)) continue; // already ended by an earlier swap in this loop
+    for (const s of [...this.notes.list]) {
+      if (!this.notes.list.includes(s)) continue; // already ended by an earlier swap in this loop
       const at = Math.max(now, s.onAt + 1);
       if (s.part.role === 'drums' || s.offAt - at < RETRIGGER_MIN_MS) continue;
       const n = repitchNote(s.srcNote, s.part, this.src, chord);
-      if (n === s.note) continue;
-      this.immediate.push({ t: at, data: [0x80 | s.ch, s.note, 0] });
-      this.endSame(s.ch, n, at, this.immediate, s);
-      this.immediate.push({ t: at, data: [0x90 | s.ch, n, s.vel] });
-      s.note = n;
-      s.onAt = at;
+      if (n !== s.note) this.notes.repitch(s, n, at, this.immediate);
     }
   }
 
@@ -154,11 +138,7 @@ export class StylePlayer {
     if (muted) {
       this.muted.add(partId);
       if (this.audioParts.has(partId)) this.immediate.push({ t: now, data: [], audio: { part: partId, stop: true } });
-      this.sounding = this.sounding.filter((s) => {
-        if (s.part.id !== partId) return true;
-        this.immediate.push({ t: now, data: [0x80 | s.ch, s.note, 0] });
-        return false;
-      });
+      this.notes.endWhere((s) => s.part.id === partId, now, this.immediate);
     } else this.muted.delete(partId);
   }
 
@@ -179,12 +159,7 @@ export class StylePlayer {
 
   /** Loudest velocity sounding right now in each part (for the mixer's activity lights). */
   activity(now: number): Map<string, number> {
-    const out = new Map<string, number>();
-    for (const s of this.sounding) {
-      if (s.onAt > now || s.offAt <= now) continue;
-      out.set(s.part.id, Math.max(out.get(s.part.id) ?? 0, s.vel));
-    }
-    return out;
+    return this.notes.activity(now);
   }
 
   /** Start on a given section at time `at` (recording, auditioning). */
@@ -232,8 +207,7 @@ export class StylePlayer {
   /** Stop now: note-offs for everything sounding plus All Notes Off on every style channel. */
   stop(now: number): MidiEvent[] {
     const out = this.immediate.splice(0);
-    for (const s of this.sounding) out.push({ t: now, data: [0x80 | s.ch, s.note, 0] });
-    this.sounding = [];
+    this.notes.endWhere(() => true, now, out);
     for (const p of this.style.parts) out.push({ t: now, data: [0xb0 | (p.channel - 1), 123, 0] });
     for (const a of this.audioParts.values()) out.push({ t: now, data: [], audio: { part: a.id, stop: true } });
     if (this.running) this.arrangement.stop();
@@ -330,7 +304,7 @@ export class StylePlayer {
       if (!next) this.running = false;
     }
     out.push(...this.immediate.splice(0)); // chord changes made by cues while rendering
-    this.flushOffs(horizon, out);
+    this.notes.flush(horizon, out);
     return out.sort((a, b) => a.t - b.t || offFirst(a, b));
   }
 
@@ -369,40 +343,6 @@ export class StylePlayer {
 
   private play(part: Part, e: NoteEvent, time: number, out: MidiEvent[]): void {
     const note = part.role === 'drums' ? e.n : repitchNote(e.n, part, this.src, this.chord);
-    const ch = part.channel - 1;
-    // Two source notes can land on one pitch (e.g. a missing 7th doubles the root): merge them.
-    const twin = this.sounding.find((s) => s.ch === ch && s.note === note && s.onAt === time);
-    if (twin) {
-      twin.offAt = Math.max(twin.offAt, time + this.ms(e.d));
-      return;
-    }
-    this.endSame(ch, note, time, out);
-    out.push({ t: time, data: [0x90 | ch, note, e.v] });
-    this.sounding.push({ ch, note, onAt: time, offAt: time + this.ms(e.d), part, srcNote: e.n, vel: e.v });
+    this.notes.start({ ch: part.channel - 1, note, onAt: time, offAt: time + this.ms(e.d), part, srcNote: e.n, vel: e.v }, out);
   }
-
-  /** End an earlier copy of the same channel+note so it never overlaps (which would leave it stuck). */
-  private endSame(ch: number, note: number, time: number, out: MidiEvent[], except?: Sounding): void {
-    this.sounding = this.sounding.filter((s) => {
-      if (s === except || s.ch !== ch || s.note !== note) return true;
-      // Never before (or at) its own note-on, which may be a retrigger queued slightly ahead.
-      out.push({ t: Math.max(s.onAt + 0.5, Math.min(s.offAt, time)), data: [0x80 | ch, note, 0] });
-      return false;
-    });
-  }
-
-  private flushOffs(horizon: number, out: MidiEvent[]): void {
-    this.sounding = this.sounding.filter((s) => {
-      if (s.offAt >= horizon) return true;
-      out.push({ t: s.offAt, data: [0x80 | s.ch, s.note, 0] });
-      return false;
-    });
-  }
-}
-
-/** At equal times, note-offs go before note-ons so a repeated note is re-struck, not cut. */
-function offFirst(a: MidiEvent, b: MidiEvent): number {
-  const ka = (a.data[0] ?? 0) & 0xf0;
-  const kb = (b.data[0] ?? 0) & 0xf0;
-  return (ka === 0x80 ? 0 : 1) - (kb === 0x80 ? 0 : 1);
 }

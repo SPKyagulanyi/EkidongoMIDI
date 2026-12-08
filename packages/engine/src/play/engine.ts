@@ -16,6 +16,7 @@ import { Fade } from './fade.ts';
 import { HarmonyVoice } from './harmony-voice.ts';
 import { ManualBass } from './manual-bass.ts';
 import { MixState } from './mix-state.ts';
+import { RightHand } from './right-hand.ts';
 import { changeVoice, silenceAll, voiceSetup } from './voice-setup.ts';
 import { SECTION_GROUPS } from './mix.ts';
 import { StylePlayer, type MidiEvent } from './player.ts';
@@ -45,6 +46,7 @@ export class ArrangerEngine {
   private resting = false;
   private readonly bass = new ManualBass();
   private readonly harmony = new HarmonyVoice();
+  private readonly right = new RightHand(this.harmony);
   /** A chord chart playing (its chords replace the left hand's). */
   private song: SongDriver | null = null;
 
@@ -178,12 +180,11 @@ export class ArrangerEngine {
       }
       if (full || !chordKey) {
         // The platform may pass the key itself through (desktop does, in Rust); harmony is always ours.
-        out.push(...(c.thruInEngine ? this.rightHand(d1, on ? d2 : 0, now) : this.harmonize(d1, on ? d2 : 0, now)));
+        const chord = this.player.currentChord;
+        out.push(...(c.thruInEngine ? this.right.play(d1, on ? d2 : 0, now, c, chord) : this.right.harmonize(d1, on ? d2 : 0, now, c, chord)));
       }
     } else if (type === 0xb0 && c.thruInEngine && d1 !== 122) {
-      // Pedals and controllers follow the right-hand voices.
-      out.push({ t: now, data: [0xb0 | (c.rightChannel - 1), d1, d2] });
-      out.push({ t: now, data: [0xb0 | (c.layerChannel - 1), d1, d2] });
+      out.push(...this.right.control(d1, d2, now, c));
     }
     return out;
   }
@@ -194,22 +195,7 @@ export class ArrangerEngine {
    * Note-offs always go to the layer too, so turning the layer off mid-note never leaves it stuck.
    */
   rightHand(note: number, velocity: number, now: number): MidiEvent[] {
-    const c = this.config;
-    const on = velocity > 0;
-    const n = Math.max(0, Math.min(127, Math.round(note)));
-    const v = on ? Math.max(1, Math.min(127, Math.round(velocity))) : 0;
-    const out: MidiEvent[] = [{ t: now, data: [(on ? 0x90 : 0x80) | (c.rightChannel - 1), n, v] }];
-    if (c.layerOn || !on) out.push({ t: now, data: [(on ? 0x90 : 0x80) | (c.layerChannel - 1), n, v] });
-    out.push(...this.harmonize(n, v, now));
-    return out;
-  }
-
-  /** Harmony for one right-hand key (velocity 0 = released), on the right voice and the layer when on. */
-  private harmonize(note: number, velocity: number, now: number): MidiEvent[] {
-    if (velocity === 0) return this.harmony.noteOff(note, now);
-    const c = this.config;
-    const channels = c.layerOn ? [c.rightChannel - 1, c.layerChannel - 1] : [c.rightChannel - 1];
-    return this.harmony.noteOn(note, velocity, now, this.player.currentChord, channels);
+    return this.right.play(note, velocity, now, this.config, this.player.currentChord);
   }
 
   command(cmd: EngineCommand, now: number): void {
