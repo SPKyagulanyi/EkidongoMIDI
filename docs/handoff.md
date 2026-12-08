@@ -25,12 +25,12 @@ Skipped at the user's request: B4 (Luganda/Swahili interface), for later.
 
 Checks at the end of the session (8 Dec, after C2): 351 TypeScript tests and the Rust tests pass; typecheck, lint and
 clippy are clean. Checked on the FP-30X: take audio (44.1 kHz, peak -2.4 dBFS), stop silences within
-0.25 s, chart chords land on the written beats. D3 was checked only with a simulated plug-in (no second
-keyboard to hand).
+0.25 s, chart chords land on the written beats. D3 was then checked by the user with the real
+piano unplugged and plugged back in (8 Dec).
 
 ## Next, in order
 
-1. **C4** style imports: Korg Pa done (8 Dec, waiting for a listen on the piano); Roland needs .STL files from the user; Ketron / SFF GE next. C3 follow-ups: installer check (release build), VST3 plugins that need host messages.
+1. **C4** style imports: Korg Pa done and played on the piano (8 Dec). Roland (.STL), Yamaha SFF GE and Ketron wait for files from the user: none publish free files the app can fetch (Ketron sells USB packs only; Yamaha's site refuses automated downloads). C3 follow-ups: installer check (release build), VST3 plugins that need host messages.
 2. Checks that need hardware: C6 with a real pad controller, C5 from a real phone (Windows Firewall asks the first time), C2 by ear on the piano (does the loop land with the MIDI drums?).
 3. D1, D2, D4 need the user (piano sessions, a signing certificate purchase, real footswitch).
 
