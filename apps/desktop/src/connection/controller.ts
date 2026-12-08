@@ -2,6 +2,7 @@
 import { listen } from '@tauri-apps/api/event';
 import { app } from '../app.ts';
 import { connectController } from '../bridge.ts';
+import { lightsOff, setLightsPort } from '../controls/lights.ts';
 import { onControl, renderControls } from '../controls/panel.ts';
 import { KEYS } from '../storage.ts';
 import { $, say } from '../ui/dom.ts';
@@ -23,12 +24,16 @@ export function fillControllerList(inputs: string[]): void {
 export async function useController(name: string): Promise<void> {
   const msg = $('ctlMsg');
   msg.className = 'msg';
+  lightsOff();
+  setLightsPort(null);
   try {
-    await connectController(name || null);
+    const lights = await connectController(name || null);
+    setLightsPort(lights);
     app.controllerPort = name;
     if (name) localStorage.setItem(KEYS.controller, name);
     else localStorage.removeItem(KEYS.controller);
-    say(msg, name ? `Listening to ${name} for pedals and pads.` : '', !!name);
+    const lit = lights ? ' Its learned pads and buttons light up: on = playing, blinking = next.' : '';
+    say(msg, name ? `Listening to ${name} for pedals and pads.${lit}` : '', !!name);
   } catch (e) {
     app.controllerPort = '';
     msg.textContent = String(e);

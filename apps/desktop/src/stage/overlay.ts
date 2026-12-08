@@ -2,6 +2,7 @@
  * Stage view in the main window: full screen over the playing screen (V, the Stage button or a
  * learned pedal). The band's keys keep working underneath; Esc or V closes it.
  */
+import { lightState } from '../controls/lights.ts';
 import { handleAction } from '../controls/panel.ts';
 import { addShortcut } from '../perform/shortcuts.ts';
 import { onFrame } from '../perform/view.ts';
@@ -28,6 +29,7 @@ export function initStageView(): void {
   $('stageClose').addEventListener('click', () => toggle(false));
   $('stageWindow').addEventListener('click', () => void openStageWindow().catch((e) => ($('stageWindowMsg').textContent = String(e))));
   handleAction('stageView', () => toggle());
+  lightState('stageView', () => isOpen() || isStageWindowOpen());
   addShortcut((k) => (k === 'v' ? (toggle(), true) : false));
   // Esc closes the stage view (as it closes the style browser) instead of resetting the sound.
   document.addEventListener('keydown', (e) => {

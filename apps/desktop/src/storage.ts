@@ -11,6 +11,7 @@ export const KEYS = {
   /** Pedals, pads and keys learned as app controls. */
   controls: 'ekidongo.controls',
   controller: 'ekidongo.controllerPort',
+  controllerLights: 'ekidongo.controllerLights',
   eq: 'ekidongo.eq',
   resume: 'ekidongo.resume',
   styleVolumes: 'ekidongo.styleVolumes',

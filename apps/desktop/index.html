@@ -31,6 +31,7 @@
           </select></label>
           <label>Pedals / controller (optional) <select id="ctlPort"></select></label>
           <p class="muted small">A USB footswitch or pad to run the band with (see Pedals and controllers). It never plays sound.</p>
+          <label class="check"><input id="ctlLights" type="checkbox" checked /> Light its learned pads and buttons (on = playing, blinking = next)</label>
           <p id="ctlMsg" class="msg" role="status"></p>
           <h3>If the band goes silent</h3>
           <p class="muted small">After the keyboard's cable drops out, EkidongoMIDI reconnects by itself. If the band still makes no sound, restart EkidongoMIDI: it takes a second or two, reconnects, and the band carries on. Still silent? Restart Windows' MIDI service too (Windows asks for permission; EkidongoMIDI restarts after it).</p>

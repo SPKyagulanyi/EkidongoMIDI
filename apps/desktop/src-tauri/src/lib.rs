@@ -26,7 +26,7 @@ mod stage_window;
 mod thru;
 
 use connection::Connection;
-use midir::MidiInputConnection;
+use midir::{MidiInputConnection, MidiOutputConnection};
 use std::sync::{Arc, Mutex, RwLock};
 use tauri::{Manager, RunEvent};
 use thru::Thru;
@@ -38,6 +38,8 @@ pub(crate) struct AppState {
     /// An optional second input for footswitches and pads. Its messages only run app controls: they
     /// never reach the engine or the sound, so it is kept apart from the keyboard (and its reconnects).
     pub(crate) controller: Mutex<Option<MidiInputConnection<()>>>,
+    /// The controller's own output, when it has one: lights for the learned buttons.
+    pub(crate) controller_out: Mutex<Option<MidiOutputConnection>>,
     pub(crate) thru: Arc<RwLock<Thru>>,
     /** Set to stop a SoundFont download (the part already fetched is kept, to continue later). */
     pub(crate) cancel_download: std::sync::atomic::AtomicBool,
@@ -82,6 +84,7 @@ pub fn run() {
             ports::list_ports,
             connection::connect,
             controller::connect_controller,
+            controller::controller_send,
             connection::disconnect,
             connection::connected_output,
             connection::schedule,

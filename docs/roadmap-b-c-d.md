@@ -11,7 +11,7 @@ Every file has one job. When a file passes about 300–400 lines or picks up a s
 more. New features get their own module (and folder when they have several parts) and are wired in through a thin
 composition root. The engine package stays free of DOM and Tauri code, so everything musical is unit-tested.
 
-## Progress (2026-12-07)
+## Progress (2026-12-08)
 
 - Step 0 done: main.ts and lib.rs split into one-job modules.
 - B1 and B5 done: song sheets (ChordPro or plain chords-over-words, transpose, chord follow), the strip, the stage view in the main window and in its own window.
@@ -23,6 +23,7 @@ composition root. The engine package stays free of DOM and Tauri code, so everyt
 - C1 done: a sheet's bar lines ("| G . . . | C . D . |", "%", "x2") plus {intro}, {main:B}, {fill}, {break}, {ending} are a chord chart (song/chart.ts). The engine's song player (play/song-driver.ts) hooks the style player's bar line: chord changes are cued at their exact beats, sections requested a bar ahead; the chart's chords replace the left hand's; it stops at the chart's end (a style without an ending plays the chart out). "▶ Play chart" on the sheet strip (and the 'chart' pedal action); "Save backing as MIDI…" in the sheet editor renders it offline (record/song-take.ts). Fades moved to play/fade.ts and voice setup to play/voice-setup.ts to keep engine.ts small. Checked on the FP-30X: chords change on the written beats, stops after the last bar.
 - Clean-ups (7 Dec 2026): mixer.ts split into `mixer/` (control widget, labels, mixer); the style recorder moved to `styles/recorder/` with its timed pass in `pass.ts`; engine.ts down to 398 lines (voice changes and Reset sound in `play/voice-setup.ts`). docs/benchmark-arrangers.md brought up to date.
 - D3 done: Rust reports newly plugged-in MIDI devices; with nothing connected the app connects; otherwise it asks in a banner (Settings › Devices: Ask / Switch by itself while the band is stopped / Do nothing). Checked with a simulated plug-in; not yet with a second real keyboard.
+- C6 done (8 Dec 2026): opening the pedals / controller device also opens its own output when it has one (same name, or the MIDIIN/MIDIOUT, In/Out pairs; controller.rs). About 20 times a second the learned pads and buttons are lit: a pad with its note, a button with its CC (127 on, 0 off); on = playing or switched on, blinking = queued for the bar line (Start blinks while Sync Start waits). Only changes are sent; the keyboard's own controls and program changes get no light. Settings › Devices has a checkbox to turn the lights off. Model in `controls/lights-model.ts` (tested), timer in `controls/lights.ts`. Not yet checked with a real pad controller.
 
 ## Step 0: split the desktop app (before any new feature)
 

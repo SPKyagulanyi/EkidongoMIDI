@@ -25,7 +25,9 @@ export const connectPorts = (input: string | null, output: string | null, silenc
   invoke<number>('connect', { input, output, silence });
 export const disconnectPorts = () => invoke<void>('disconnect');
 /** The optional pedals / controller input (null closes it). Its messages arrive as "control-in". */
-export const connectController = (input: string | null) => invoke<void>('connect_controller', { input });
+/** Opens the pedals / controller device; resolves to its output (for the lights), if it has one. */
+export const connectController = (input: string | null) => invoke<string | null>('connect_controller', { input });
+export const controllerSend = (messages: number[][]) => invoke<void>('controller_send', { messages });
 export const panicNow = () => invoke<void>('panic');
 export const writeSetupFile = (path: string, contents: string) => invoke<void>('write_setup_file', { path, contents });
 export const readSetupFile = (path: string) => invoke<string>('read_setup_file', { path });

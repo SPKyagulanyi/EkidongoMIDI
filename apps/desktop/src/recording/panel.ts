@@ -5,6 +5,7 @@
 import { save } from '@tauri-apps/plugin-dialog';
 import { takeToSmf, type Take } from '@ekidongo/engine';
 import { app } from '../app.ts';
+import { lightState } from '../controls/lights.ts';
 import { handleAction } from '../controls/panel.ts';
 import { addShortcut } from '../perform/shortcuts.ts';
 import { onFrame } from '../perform/view.ts';
@@ -188,6 +189,7 @@ export function initRecording(): void {
   $('takeRec').addEventListener('click', () => void toggleRecording());
   $('takesBtn').addEventListener('click', () => void openTakes());
   handleAction('record', () => void toggleRecording());
+  lightState('record', isRecording);
   addShortcut((k) => (k === 'r' ? (void toggleRecording(), true) : false));
   onFrame(() => paintButton());
   // The playing time on the Takes page.
