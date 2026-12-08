@@ -64,13 +64,20 @@ pub fn create(title: &str) -> Result<HWND, String> {
     }
 }
 
-/// Size the window so its inside is `w` x `h`, then show it in front.
-pub fn show(hwnd: HWND, w: u32, h: u32) {
+/// Size the window so its inside is `w` x `h`.
+pub fn resize(hwnd: HWND, w: u32, h: u32) {
     unsafe {
         let mut r = RECT { left: 0, top: 0, right: w as i32, bottom: h as i32 };
         let dpi = windows::Win32::UI::HiDpi::GetDpiForWindow(hwnd);
         let _ = windows::Win32::UI::HiDpi::AdjustWindowRectExForDpi(&mut r, STYLE, false, WINDOW_EX_STYLE(0), dpi);
         let _ = SetWindowPos(hwnd, None, 0, 0, r.right - r.left, r.bottom - r.top, SWP_NOMOVE | SWP_NOZORDER);
+    }
+}
+
+/// Size the window so its inside is `w` x `h`, then show it in front.
+pub fn show(hwnd: HWND, w: u32, h: u32) {
+    resize(hwnd, w, h);
+    unsafe {
         let _ = ShowWindow(hwnd, SW_SHOW);
         let _ = SetForegroundWindow(hwnd);
     }

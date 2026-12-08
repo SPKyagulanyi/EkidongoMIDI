@@ -1,4 +1,4 @@
-//! EkidongoMIDI's plugin host (C3): plays CLAP instruments for the app, in a process of its own so a
+//! EkidongoMIDI's plugin host (C3): plays CLAP and VST3 instruments for the app, in a process of its own so a
 //! plugin that crashes cannot take the band with it.
 //!
 //! The app starts it with pipes: commands come in on stdin, one JSON object per line (see
@@ -9,13 +9,15 @@
 
 mod audio;
 mod clap;
+mod instrument;
 mod plugin;
 mod processor;
 mod protocol;
+mod vst3;
 mod win;
 
 use audio::{ms_since, AudioMsg};
-use plugin::{Instance, Library};
+use instrument::{Instrument, Library};
 use protocol::{base64_decode, base64_encode, parse, reply, ClockSync, Command};
 use serde_json::json;
 use std::collections::HashMap;
@@ -34,8 +36,8 @@ struct Host {
     epoch: Instant,
     sample_rate: f64,
     audio_tx: mpsc::Sender<AudioMsg>,
-    libs: HashMap<String, Library>,
-    instances: HashMap<u32, Arc<Instance>>,
+    libs: HashMap<String, Box<dyn Library>>,
+    instances: HashMap<u32, Arc<dyn Instrument>>,
     windows: HashMap<u32, windows::Win32::Foundation::HWND>,
     clock: ClockSync,
     peak: Arc<std::sync::atomic::AtomicU32>,
@@ -44,12 +46,12 @@ struct Host {
 }
 
 impl Host {
-    fn library(&mut self, path: &str) -> Result<&Library, String> {
+    fn library(&mut self, path: &str) -> Result<&dyn Library, String> {
         if !self.libs.contains_key(path) {
-            let lib = Library::open(path)?;
+            let lib = instrument::open(path)?;
             self.libs.insert(path.to_string(), lib);
         }
-        Ok(&self.libs[path])
+        Ok(self.libs[path].as_ref())
     }
 
     fn unload(&mut self, id: u32) {
@@ -91,13 +93,12 @@ impl Host {
             Command::Load { id, path, plugin } => {
                 self.unload(id);
                 let sr = self.sample_rate;
-                let result = self.library(&path).and_then(|lib| Instance::new(lib, id, &plugin, sr));
+                let result = self.library(&path).and_then(|lib| lib.instantiate(id, &plugin, sr));
                 match result {
                     Ok(inst) => {
-                        let inst = Arc::new(inst);
-                        send(json!({ "reply": "load", "id": id, "name": inst.name, "gui": inst.has_gui() }));
+                        send(json!({ "reply": "load", "id": id, "name": inst.name(), "gui": inst.has_gui() }));
                         self.instances.insert(id, inst.clone());
-                        let _ = self.audio_tx.send(AudioMsg::Add(inst));
+                        let _ = self.audio_tx.send(AudioMsg::Add(inst.voice()));
                     }
                     Err(e) => send(json!({ "reply": "load", "id": id, "error": e })),
                 }
@@ -117,7 +118,7 @@ impl Host {
                     return win::front(hwnd); // already open: bring it forward
                 }
                 let Some(inst) = self.instances.get(&id).cloned() else { return };
-                let opened = win::create(title.as_deref().unwrap_or(&inst.name)).and_then(|hwnd| match inst.open_gui(hwnd.0, win::scale(hwnd)) {
+                let opened = win::create(title.as_deref().unwrap_or(inst.name())).and_then(|hwnd| match inst.open_gui(hwnd.0, win::scale(hwnd)) {
                     Ok((w, h)) => {
                         win::show(hwnd, w, h);
                         Ok(hwnd)
@@ -165,9 +166,6 @@ impl Host {
         }
         for inst in self.instances.values() {
             inst.main_thread_tick();
-            if inst.requests.restart.swap(false, Ordering::AcqRel) {
-                eprintln!("{} asked for a restart (not supported yet)", inst.name);
-            }
         }
     }
 }

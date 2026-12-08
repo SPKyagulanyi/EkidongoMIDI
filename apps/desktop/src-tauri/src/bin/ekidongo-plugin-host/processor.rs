@@ -2,7 +2,8 @@
 //! the process call (see plugin.rs for the main thread's side).
 
 use crate::clap::*;
-use crate::plugin::{Instance, MAX_FRAMES};
+use crate::instrument::{mix_into, Voice, MAX_FRAMES};
+use crate::plugin::Instance;
 use std::ffi::c_void;
 
 unsafe extern "C" fn events_size(list: *const clap_input_events) -> u32 {
@@ -34,7 +35,14 @@ impl Processor {
         Processor { inst, started: false, out, inp, events: Vec::new() }
     }
 
-    pub fn push(&mut self, frame: u32, data: [u8; 3]) {
+}
+
+impl Voice for Processor {
+    fn id(&self) -> u32 {
+        self.inst.id
+    }
+
+    fn push(&mut self, frame: u32, data: [u8; 3]) {
         self.events.push(clap_event_midi {
             header: clap_event_header {
                 size: std::mem::size_of::<clap_event_midi>() as u32,
@@ -49,7 +57,7 @@ impl Processor {
     }
 
     /// Render `frames` (at most MAX_FRAMES) and add the main output into `mix` (interleaved, `channels` wide).
-    pub fn process(&mut self, frames: u32, steady: i64, mix: &mut [f32], channels: usize) {
+    fn process(&mut self, frames: u32, steady: i64, mix: &mut [f32], channels: usize) {
         let plugin = self.inst.raw();
         unsafe {
             let p = &*plugin;
@@ -85,18 +93,12 @@ impl Processor {
             }
         }
         let Some(main) = self.out.first() else { return };
-        for f in 0..frames as usize {
-            for c in 0..channels {
-                let src = &main[c.min(main.len().saturating_sub(1))];
-                if let Some(v) = src.get(f) {
-                    mix[f * channels + c] += *v;
-                }
-            }
-        }
+        let bus: Vec<&[f32]> = main.iter().map(|c| &c[..frames as usize]).collect();
+        mix_into(&bus, frames as usize, mix, channels);
     }
 
     /// Audio thread, before the instance is shut down.
-    pub fn stop(&mut self) {
+    fn stop(&mut self) {
         if self.started {
             let plugin = self.inst.raw();
             unsafe {

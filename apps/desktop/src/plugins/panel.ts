@@ -1,5 +1,5 @@
 /**
- * Settings › Plugin instruments: find the CLAP instruments on this computer, send any of the
+ * Settings › Plugin instruments: find the CLAP and VST3 instruments on this computer, send any of the
  * loaded style's parts to one, and open its window to choose the sound.
  */
 import { app } from '../app.ts';
@@ -15,6 +15,8 @@ let shownStyle = '';
 
 const instruments = () => found.filter((p) => p.id && !p.error && (p.features ?? []).includes('instrument'));
 const valueOf = (p: { path: string; plugin?: string; id?: string }) => `${p.path}|${p.plugin ?? p.id}`;
+/** "VST3" or "CLAP", from the file; many plugins come in both, so the list says which. */
+const formatOf = (path: string) => (/\.vst3$/i.test(path) ? 'VST3' : 'CLAP');
 
 async function search(): Promise<void> {
   const msg = $('pluginMsg');
@@ -25,7 +27,7 @@ async function search(): Promise<void> {
     const files = await pluginFiles();
     if (!files.length) {
       found = [];
-      say(msg, 'No CLAP plugins found. Install them to Program Files › Common Files › CLAP (or your own Programs › Common › CLAP folder).');
+      say(msg, 'No plugins found. Instruments install to Program Files › Common Files › CLAP or VST3 (or the same folders under your own Programs › Common).');
     } else {
       found = await host.scan(files);
       const bad = found.filter((p) => p.error);
@@ -45,8 +47,8 @@ function partRow(styleId: string, part: { id: string; name: string; channel: num
   const slot = slotFor(styleId, part.id);
   const select = el('select', { title: `What plays ${part.name}` },
     el('option', { value: '', textContent: 'Keyboard sound' }),
-    ...instruments().map((p) => el('option', { value: valueOf(p), textContent: `${p.name}${p.vendor ? ` (${p.vendor})` : ''}` })));
-  if (a && !instruments().some((p) => valueOf(p) === valueOf(a))) select.append(el('option', { value: valueOf(a), textContent: a.name }));
+    ...instruments().map((p) => el('option', { value: valueOf(p), textContent: `${p.name}${p.vendor ? ` (${p.vendor})` : ''} · ${formatOf(p.path)}` })));
+  if (a && !instruments().some((p) => valueOf(p) === valueOf(a))) select.append(el('option', { value: valueOf(a), textContent: `${a.name} · ${formatOf(a.path)}` }));
   select.value = a ? valueOf(a) : '';
   select.addEventListener('change', () => {
     const p = instruments().find((x) => valueOf(x) === select.value);

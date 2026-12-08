@@ -5,8 +5,7 @@
 //! at time t lands on the frame that is heard at t: the speaker's delay is allowed for, as long as
 //! the event arrives early enough (the app works far enough ahead for that).
 
-use crate::plugin::{Instance, IS_AUDIO_THREAD, MAX_FRAMES};
-use crate::processor::Processor;
+use crate::instrument::{Voice, IS_AUDIO_THREAD, MAX_FRAMES};
 use crate::protocol::frame_in_block;
 use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
 use std::sync::atomic::{AtomicU32, Ordering};
@@ -15,7 +14,7 @@ use std::sync::Arc;
 use std::time::Instant;
 
 pub enum AudioMsg {
-    Add(Arc<Instance>),
+    Add(Box<dyn Voice>),
     /// Stop processing it; the sender is told when it is safe to shut it down.
     Remove(u32, Sender<()>),
     /// An event for instance `id`, due at `t` ms on our clock.
@@ -44,7 +43,7 @@ struct Engine {
     sample_rate: f64,
     channels: usize,
     rx: Receiver<AudioMsg>,
-    procs: Vec<Processor>,
+    procs: Vec<Box<dyn Voice>>,
     pending: Vec<(u32, f64, [u8; 3])>,
     steady: i64,
     latency_us: Arc<AtomicU32>,
@@ -59,10 +58,10 @@ impl Engine {
         IS_AUDIO_THREAD.with(|c| c.set(true));
         while let Ok(m) = self.rx.try_recv() {
             match m {
-                AudioMsg::Add(inst) => self.procs.push(Processor::new(inst)),
+                AudioMsg::Add(voice) => self.procs.push(voice),
                 AudioMsg::Remove(id, done) => {
                     self.procs.retain_mut(|p| {
-                        if p.inst.id != id {
+                        if p.id() != id {
                             return true;
                         }
                         p.stop();
@@ -99,7 +98,7 @@ impl Engine {
                     if t < block_heard - 1.0 {
                         late.fetch_add(1, Ordering::Relaxed);
                     }
-                    if let Some(p) = procs.iter_mut().find(|p| p.inst.id == id) {
+                    if let Some(p) = procs.iter_mut().find(|p| p.id() == id) {
                         p.push(f, data);
                     }
                     false

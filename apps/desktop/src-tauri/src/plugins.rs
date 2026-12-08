@@ -1,4 +1,4 @@
-//! Plugin instruments (C3): runs the plugin host (src/bin/ekidongo-plugin-host) as a separate
+//! Plugin instruments (C3, CLAP and VST3): runs the plugin host (src/bin/ekidongo-plugin-host) as a separate
 //! program and passes messages both ways. Its replies reach the window as "plugin-host" events; if
 //! it stops (a plugin crashed it), the window gets "plugin-host-exit" and puts the parts back on
 //! the keyboard's own sound.
@@ -135,36 +135,61 @@ pub fn plugin_host_stop(state: State<'_, AppState>) -> Result<(), String> {
     Ok(())
 }
 
-/// The .clap files in the standard CLAP folders (and CLAP_PATH), looked for a few folders deep.
+/// The plugin files in the standard folders, looked for a few folders deep: .clap files in the
+/// CLAP folders (and CLAP_PATH), .vst3 files or bundle folders in the VST3 folders.
 #[tauri::command]
 pub fn plugin_files() -> Vec<String> {
-    let mut roots: Vec<std::path::PathBuf> = Vec::new();
-    if let Ok(p) = std::env::var("CLAP_PATH") {
-        roots.extend(std::env::split_paths(&p));
-    }
-    if let Ok(p) = std::env::var("COMMONPROGRAMFILES") {
-        roots.push(std::path::Path::new(&p).join("CLAP"));
-    }
-    if let Ok(p) = std::env::var("LOCALAPPDATA") {
-        roots.push(std::path::Path::new(&p).join("Programs").join("Common").join("CLAP"));
+    let common = std::env::var("COMMONPROGRAMFILES").ok().map(std::path::PathBuf::from);
+    let user = std::env::var("LOCALAPPDATA").ok().map(|p| std::path::Path::new(&p).join("Programs").join("Common"));
+    let mut clap: Vec<std::path::PathBuf> = std::env::var("CLAP_PATH").map(|p| std::env::split_paths(&p).collect()).unwrap_or_default();
+    let mut vst3 = Vec::new();
+    for base in [&common, &user].into_iter().flatten() {
+        clap.push(base.join("CLAP"));
+        vst3.push(base.join("VST3"));
     }
     let mut out = Vec::new();
-    for r in roots {
-        find_clap(&r, 0, &mut out);
+    for r in clap {
+        find_plugins(&r, "clap", 0, &mut out);
+    }
+    for r in vst3 {
+        find_plugins(&r, "vst3", 0, &mut out);
     }
     out.sort();
     out.dedup();
     out
 }
 
-fn find_clap(dir: &std::path::Path, depth: u32, out: &mut Vec<String>) {
+fn find_plugins(dir: &std::path::Path, ext: &str, depth: u32, out: &mut Vec<String>) {
     let Ok(entries) = std::fs::read_dir(dir) else { return };
     for e in entries.flatten() {
         let p = e.path();
-        if p.extension().is_some_and(|x| x.eq_ignore_ascii_case("clap")) && p.is_file() {
+        if p.extension().is_some_and(|x| x.eq_ignore_ascii_case(ext)) {
+            // A .vst3 bundle is a folder: it is the plugin, not a place to look further.
             out.push(p.to_string_lossy().into_owned());
         } else if p.is_dir() && depth < 3 {
-            find_clap(&p, depth + 1, out);
+            find_plugins(&p, ext, depth + 1, out);
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn finds_clap_files_and_vst3_bundles_without_looking_inside_them() {
+        let root = std::env::temp_dir().join(format!("ekidongo-plugins-{}", std::process::id()));
+        let bundle = root.join("Vendor").join("Synth.vst3").join("Contents").join("x86_64-win");
+        std::fs::create_dir_all(&bundle).unwrap();
+        std::fs::write(bundle.join("Synth.vst3"), b"").unwrap();
+        std::fs::write(root.join("Other.clap"), b"").unwrap();
+        let mut vst = Vec::new();
+        find_plugins(&root, "vst3", 0, &mut vst);
+        let mut clap = Vec::new();
+        find_plugins(&root, "clap", 0, &mut clap);
+        std::fs::remove_dir_all(&root).unwrap();
+        assert_eq!(vst.len(), 1);
+        assert!(vst[0].ends_with("Synth.vst3"));
+        assert_eq!(clap.len(), 1);
     }
 }

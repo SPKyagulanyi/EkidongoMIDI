@@ -5,13 +5,13 @@
 //! the two (behind an Arc), and the audio thread's own buffers live in `Processor`.
 
 use crate::clap::*;
+use crate::instrument::{Descriptor, Instrument, Library, Voice, IS_AUDIO_THREAD, MAX_FRAMES};
+use crate::processor::Processor;
 use std::ffi::{c_char, c_void, CStr, CString};
+use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use windows::core::{PCSTR, PCWSTR};
 use windows::Win32::System::LibraryLoader::{GetProcAddress, LoadLibraryW};
-
-/// Largest block passed to `process` (longer audio blocks are split).
-pub const MAX_FRAMES: u32 = 4096;
 
 fn text(p: *const c_char) -> String {
     if p.is_null() {
@@ -21,22 +21,12 @@ fn text(p: *const c_char) -> String {
     }
 }
 
-pub struct Library {
+pub struct ClapLibrary {
     factory: *const clap_plugin_factory,
 }
 
-// The factory is only used from the main thread; the DLL stays loaded for the host's lifetime.
-unsafe impl Send for Library {}
-
-pub struct Descriptor {
-    pub id: String,
-    pub name: String,
-    pub vendor: String,
-    pub features: Vec<String>,
-}
-
-impl Library {
-    pub fn open(path: &str) -> Result<Library, String> {
+impl ClapLibrary {
+    pub fn open(path: &str) -> Result<ClapLibrary, String> {
         let wide: Vec<u16> = path.encode_utf16().chain(Some(0)).collect();
         let module = unsafe { LoadLibraryW(PCWSTR(wide.as_ptr())) }.map_err(|e| format!("could not load {path}: {e}"))?;
         let sym = unsafe { GetProcAddress(module, PCSTR(c"clap_entry".as_ptr().cast())) }.ok_or("not a CLAP plugin (no clap_entry)")?;
@@ -54,11 +44,17 @@ impl Library {
             if factory.is_null() {
                 return Err("the plugin has no instruments".into());
             }
-            Ok(Library { factory })
+            Ok(ClapLibrary { factory })
         }
     }
+}
 
-    pub fn descriptors(&self) -> Vec<Descriptor> {
+impl Library for ClapLibrary {
+    fn instantiate(&self, id: u32, plugin_id: &str, sample_rate: f64) -> Result<Arc<dyn Instrument>, String> {
+        Ok(Arc::new(Instance::new(self, id, plugin_id, sample_rate)?))
+    }
+
+    fn descriptors(&self) -> Vec<Descriptor> {
         let mut out = Vec::new();
         unsafe {
             let f = &*self.factory;
@@ -89,9 +85,6 @@ pub struct HostRequests {
     pub restart: AtomicBool,
 }
 
-thread_local! {
-    pub static IS_AUDIO_THREAD: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
-}
 static MAIN_THREAD: std::sync::OnceLock<std::thread::ThreadId> = std::sync::OnceLock::new();
 
 pub fn mark_main_thread() {
@@ -167,7 +160,7 @@ static HOST_VERSION: &[u8] = b"1.0\0";
 
 impl Instance {
     /// Create, initialise and activate instance `id` of plugin `plugin_id`, at this sample rate.
-    pub fn new(lib: &Library, id: u32, plugin_id: &str, sample_rate: f64) -> Result<Instance, String> {
+    pub fn new(lib: &ClapLibrary, id: u32, plugin_id: &str, sample_rate: f64) -> Result<Instance, String> {
         let requests = Box::<HostRequests>::default();
         let host = Box::new(clap_host {
             clap_version: CLAP_VERSION,
@@ -344,5 +337,38 @@ impl Instance {
 
     pub fn raw(&self) -> *const clap_plugin {
         self.plugin
+    }
+}
+
+impl Instrument for Instance {
+    fn name(&self) -> &str {
+        &self.name
+    }
+    fn has_gui(&self) -> bool {
+        Instance::has_gui(self)
+    }
+    fn open_gui(&self, hwnd: *mut c_void, scale: f64) -> Result<(u32, u32), String> {
+        Instance::open_gui(self, hwnd, scale)
+    }
+    fn close_gui(&self) {
+        Instance::close_gui(self)
+    }
+    fn save_state(&self) -> Result<Vec<u8>, String> {
+        Instance::save_state(self)
+    }
+    fn load_state(&self, data: &[u8]) -> Result<(), String> {
+        Instance::load_state(self, data)
+    }
+    fn main_thread_tick(&self) {
+        Instance::main_thread_tick(self);
+        if self.requests.restart.swap(false, Ordering::AcqRel) {
+            eprintln!("{} asked for a restart (not supported yet)", self.name);
+        }
+    }
+    fn shut_down(&self) {
+        Instance::shut_down(self)
+    }
+    fn voice(self: Arc<Self>) -> Box<dyn Voice> {
+        Box::new(Processor::new(self))
     }
 }
