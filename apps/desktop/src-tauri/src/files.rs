@@ -120,17 +120,19 @@ pub fn list_style_files(dir: String) -> Result<Vec<String>, String> {
     Ok(out)
 }
 
-/// Read a MIDI or Yamaha style file chosen in an open dialog (part import, style import).
+/// Read a MIDI file or a style file (Yamaha, or a Korg Pa bank) chosen in an open dialog.
 #[tauri::command]
 pub fn read_midi_file(path: String) -> Result<Vec<u8>, String> {
     const ALLOWED: [&str; 7] = ["mid", "midi", "sty", "prs", "sst", "bcs", "fps"];
     let p = std::path::PathBuf::from(&path);
     let ok = p.extension().and_then(|e| e.to_str()).map(|e| ALLOWED.iter().any(|a| e.eq_ignore_ascii_case(a))).unwrap_or(false);
     if !ok {
-        return Err("Choose a MIDI file (.mid) or a Yamaha style file (.sty, .prs, .sst, .bcs, .fps)".into());
+        return Err("Choose a MIDI file (.mid) or a style file (.sty, .prs, .sst, .bcs, .fps)".into());
     }
-    if std::fs::metadata(&p).map_err(|e| e.to_string())?.len() > 2 * 1024 * 1024 {
-        return Err("MIDI file too large".into());
+    // A Korg Pa bank (.sty) holds many styles and can be several megabytes; MIDI files are small.
+    let limit = if p.extension().is_some_and(|e| e.eq_ignore_ascii_case("sty")) { 32 } else { 2 } * 1024 * 1024;
+    if std::fs::metadata(&p).map_err(|e| e.to_string())?.len() > limit {
+        return Err("File too large".into());
     }
     std::fs::read(p).map_err(|e| e.to_string())
 }

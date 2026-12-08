@@ -30,7 +30,7 @@ keyboard to hand).
 
 ## Next, in order
 
-1. **C4** style imports (needs sample files from the user). C3 follow-ups: installer check (release build), VST3 plugins that need host messages.
+1. **C4** style imports: Korg Pa done (8 Dec, waiting for a listen on the piano); Roland needs .STL files from the user; Ketron / SFF GE next. C3 follow-ups: installer check (release build), VST3 plugins that need host messages.
 2. Checks that need hardware: C6 with a real pad controller, C5 from a real phone (Windows Firewall asks the first time), C2 by ear on the piano (does the loop land with the MIDI drums?).
 3. D1, D2, D4 need the user (piano sessions, a signing certificate purchase, real footswitch).
 

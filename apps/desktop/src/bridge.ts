@@ -51,7 +51,7 @@ export const importLoopAudio = (path: string) => invoke<string>('import_loop_aud
 export const readLoopAudio = (name: string) => invoke<ArrayBuffer>('read_loop_audio', { name });
 export const saveUserStyle = (id: string, json: string) => invoke<void>('save_user_style', { id, json });
 export const deleteUserStyle = (id: string) => invoke<void>('delete_user_style', { id });
-/** Every Yamaha style file in a folder, subfolders included. */
+/** Every style file (Yamaha, Korg) in a folder, subfolders included. */
 export const listStyleFiles = (dir: string) => invoke<string[]>('list_style_files', { dir });
 export const readMidiFile = async (path: string) => new Uint8Array(await invoke<number[]>('read_midi_file', { path }));
 /** Installed, and bytes of an unfinished download that the next download continues from. */
