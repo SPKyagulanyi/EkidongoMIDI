@@ -29,11 +29,18 @@ struct Shared {
 pub(crate) struct Server {
     stop: Arc<AtomicBool>,
     shared: Arc<Shared>,
+    /// The thread that owns the listening socket; the port is free again once it has ended.
+    listener: Option<std::thread::JoinHandle<()>>,
 }
 
 impl Drop for Server {
+    /// Waits for the listener to close (a few ms), so a restart (New PIN) gets the same port back
+    /// and the phone's bookmark keeps working.
     fn drop(&mut self) {
         self.stop.store(true, Ordering::Relaxed);
+        if let Some(t) = self.listener.take() {
+            let _ = t.join();
+        }
     }
 }
 
@@ -106,7 +113,7 @@ pub fn start_remote(app: AppHandle, state: State<'_, AppState>, pin: String) -> 
     let stop = Arc::new(AtomicBool::new(false));
     let shared = Arc::new(Shared { pin, state: Mutex::new("{}".into()), gate: Mutex::new(Gate::default()) });
     let (stop2, shared2) = (stop.clone(), shared.clone());
-    std::thread::Builder::new()
+    let accept_thread = std::thread::Builder::new()
         .name("phone-remote".into())
         .spawn(move || {
             while !stop2.load(Ordering::Relaxed) {
@@ -123,7 +130,7 @@ pub fn start_remote(app: AppHandle, state: State<'_, AppState>, pin: String) -> 
         })
         .map_err(|e| e.to_string())?;
     crate::applog::info(&format!("phone remote on at {url}"));
-    *guard = Some(Server { stop, shared });
+    *guard = Some(Server { stop, shared, listener: Some(accept_thread) });
     Ok(RemoteInfo { url, qr })
 }
 
