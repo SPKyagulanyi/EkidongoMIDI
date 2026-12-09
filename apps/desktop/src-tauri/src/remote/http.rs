@@ -5,10 +5,14 @@
 //! it); `POST /action` with `{"action":"mainB"}` or `{"action":"reg","n":3}`. Both API routes need
 //! the PIN in an `X-Pin` header: a custom header means another website open on the phone cannot
 //! send actions (its browser would have to ask first, and this server never says yes).
+//!
+//! Every request must name the server by its IP address in `Host` (as the QR code's address does).
+//! A web page can point a name it owns at this computer ("DNS rebinding") and then talk to the
+//! server as if it were its own site; refusing names in `Host` stops that.
 
 use super::gate::Gate;
 use serde::{Deserialize, Serialize};
-use std::net::IpAddr;
+use std::net::{IpAddr, Ipv6Addr, SocketAddr};
 use std::time::Instant;
 
 pub(crate) const PHONE_PAGE: &str = include_str!("phone.html");
@@ -19,6 +23,7 @@ pub(crate) const MAX_REQUEST: usize = 8 * 1024;
 pub(crate) struct Request {
     pub method: String,
     pub path: String,
+    pub host: Option<String>,
     pub pin: Option<String>,
     pub body: Vec<u8>,
 }
@@ -33,18 +38,20 @@ pub(crate) fn parse_request(buf: &[u8]) -> Option<Request> {
     let target = first.next()?;
     let path = target.split(['?', '#']).next().unwrap_or("/").to_string();
     let mut pin = None;
+    let mut host = None;
     let mut length = 0usize;
     for line in lines {
         let Some((name, value)) = line.split_once(':') else { continue };
         let value = value.trim();
         match name.trim().to_ascii_lowercase().as_str() {
             "x-pin" => pin = Some(value.to_string()),
+            "host" => host = Some(value.to_string()),
             "content-length" => length = value.parse().ok()?,
             _ => {}
         }
     }
     let body = buf.get(end + 4..end + 4 + length)?.to_vec();
-    Some(Request { method, path, pin, body })
+    Some(Request { method, path, host, pin, body })
 }
 
 pub(crate) struct Response {
@@ -71,6 +78,7 @@ impl Response {
             404 => "Not Found",
             405 => "Method Not Allowed",
             413 => "Payload Too Large",
+            421 => "Misdirected Request",
             429 => "Too Many Requests",
             _ => "Error",
         };
@@ -100,8 +108,18 @@ impl RemoteAction {
     }
 }
 
+/// Whether `Host` is an IP address (with or without a port), not a name.
+fn host_is_ip(host: &str) -> bool {
+    host.parse::<SocketAddr>().is_ok()
+        || host.parse::<IpAddr>().is_ok()
+        || host.strip_prefix('[').and_then(|h| h.strip_suffix(']')).is_some_and(|h| h.parse::<Ipv6Addr>().is_ok())
+}
+
 /// Answer one request. Returns the response and, for a good action, the action to run.
 pub(crate) fn route(req: &Request, from: IpAddr, gate: &mut Gate, pin: &str, state: &str, now: Instant) -> (Response, Option<RemoteAction>) {
+    if !req.host.as_deref().is_some_and(host_is_ip) {
+        return (Response::text(421, "Open the phone remote by its address (scan the QR code)."), None);
+    }
     match (req.method.as_str(), req.path.as_str()) {
         ("GET", "/") | ("GET", "/index.html") => (Response::new(200, "text/html; charset=utf-8", PHONE_PAGE), None),
         ("GET", "/favicon.ico") => (Response::text(404, ""), None),
@@ -131,7 +149,7 @@ mod tests {
     const PHONE: IpAddr = IpAddr::V4(std::net::Ipv4Addr::new(192, 168, 1, 20));
 
     fn req(method: &str, path: &str, pin: Option<&str>, body: &str) -> Request {
-        Request { method: method.into(), path: path.into(), pin: pin.map(Into::into), body: body.as_bytes().to_vec() }
+        Request { method: method.into(), path: path.into(), host: Some("192.168.1.10:8765".into()), pin: pin.map(Into::into), body: body.as_bytes().to_vec() }
     }
 
     #[test]
@@ -141,6 +159,7 @@ mod tests {
         assert_eq!(parse_request(&raw[..raw.len() - 2]), None); // body not all here yet
         let r = parse_request(raw).unwrap();
         assert_eq!((r.method.as_str(), r.path.as_str(), r.pin.as_deref()), ("POST", "/action", Some("1234")));
+        assert_eq!(r.host.as_deref(), Some("a"));
         assert_eq!(r.body, b"{\"action\":\"mainB\"}x");
     }
 
@@ -156,5 +175,31 @@ mod tests {
         assert_eq!(a, Some(RemoteAction { action: "reg".into(), n: Some(2) }));
         let (r, a) = route(&req("POST", "/action", Some("1234"), r#"{"action":"../x"}"#), PHONE, &mut g, "1234", "", now);
         assert_eq!((r.status, a), (400, None));
+    }
+
+    #[test]
+    fn only_an_ip_address_is_accepted_as_the_host() {
+        for ok in ["192.168.1.10:8765", "192.168.1.10", "[fe80::1]:8765", "[fe80::1]"] {
+            assert!(host_is_ip(ok), "{ok}");
+        }
+        for bad in ["evil.example:8765", "evil.example", "localhost:8765", "192.168.1.10.evil.example", ""] {
+            assert!(!host_is_ip(bad), "{bad}");
+        }
+    }
+
+    #[test]
+    fn a_name_in_host_is_refused_before_the_pin_is_even_checked() {
+        let mut g = Gate::default();
+        let now = Instant::now();
+        for host in [Some("rebind.example:8765"), None] {
+            let r = Request { method: "GET".into(), path: "/state".into(), host: host.map(Into::into), pin: Some("1234".into()), body: vec![] };
+            assert_eq!(route(&r, PHONE, &mut g, "1234", "{}", now).0.status, 421);
+        }
+        // Refused requests do not count as wrong PINs.
+        for _ in 0..10 {
+            let r = Request { method: "GET".into(), path: "/state".into(), host: Some("rebind.example".into()), pin: Some("0000".into()), body: vec![] };
+            route(&r, PHONE, &mut g, "1234", "{}", now);
+        }
+        assert_eq!(route(&req("GET", "/state", Some("1234"), ""), PHONE, &mut g, "1234", "{}", now).0.status, 200);
     }
 }
