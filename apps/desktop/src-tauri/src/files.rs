@@ -88,7 +88,7 @@ pub fn delete_user_style(app: AppHandle, id: String) -> Result<(), String> {
 /// Every Yamaha style file in a folder the player chose, subfolders included (for "Import a folder").
 #[tauri::command]
 pub fn list_style_files(dir: String) -> Result<Vec<String>, String> {
-    const ALLOWED: [&str; 5] = ["sty", "prs", "sst", "bcs", "fps"];
+    const ALLOWED: [&str; 6] = ["sty", "prs", "sst", "bcs", "fps", "stl"];
     const MAX_FILES: usize = 5000;
     fn walk(dir: &std::path::Path, depth: usize, out: &mut Vec<String>) {
         if depth > 8 || out.len() >= MAX_FILES {
@@ -120,14 +120,14 @@ pub fn list_style_files(dir: String) -> Result<Vec<String>, String> {
     Ok(out)
 }
 
-/// Read a MIDI file or a style file (Yamaha, or a Korg Pa bank) chosen in an open dialog.
+/// Read a MIDI file or a style file (Yamaha, Roland, or a Korg Pa bank) chosen in an open dialog.
 #[tauri::command]
 pub fn read_midi_file(path: String) -> Result<Vec<u8>, String> {
-    const ALLOWED: [&str; 7] = ["mid", "midi", "sty", "prs", "sst", "bcs", "fps"];
+    const ALLOWED: [&str; 8] = ["mid", "midi", "sty", "prs", "sst", "bcs", "fps", "stl"];
     let p = std::path::PathBuf::from(&path);
     let ok = p.extension().and_then(|e| e.to_str()).map(|e| ALLOWED.iter().any(|a| e.eq_ignore_ascii_case(a))).unwrap_or(false);
     if !ok {
-        return Err("Choose a MIDI file (.mid) or a style file (.sty, .prs, .sst, .bcs, .fps)".into());
+        return Err("Choose a MIDI file (.mid) or a style file (.sty, .prs, .sst, .bcs, .fps, .stl)".into());
     }
     // A Korg Pa bank (.sty) holds many styles and can be several megabytes; MIDI files are small.
     let limit = if p.extension().is_some_and(|e| e.eq_ignore_ascii_case("sty")) { 32 } else { 2 } * 1024 * 1024;

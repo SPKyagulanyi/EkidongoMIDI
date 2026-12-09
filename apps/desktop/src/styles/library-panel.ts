@@ -15,7 +15,7 @@ export function renderLibrary(): void {
   $('libCount').textContent = !catalog.userStylesLoaded ? 'Loading…' : q ? `${shown.length} of ${own.length}` : `${own.length} style${own.length === 1 ? '' : 's'}`;
   const current = currentStyle()?.id;
   if (!shown.length) {
-    $('libList').replaceChildren(el('li', { className: 'lib-empty', textContent: own.length ? 'No styles match your search.' : 'No styles of your own yet. Import a folder of Yamaha or Korg styles, or record a part to make one.' }));
+    $('libList').replaceChildren(el('li', { className: 'lib-empty', textContent: own.length ? 'No styles match your search.' : 'No styles of your own yet. Import a folder of Yamaha, Korg or Roland styles, or record a part to make one.' }));
     return;
   }
   $('libList').replaceChildren(...shown.map((s) => {

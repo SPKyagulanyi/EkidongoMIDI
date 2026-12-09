@@ -1,5 +1,5 @@
-/** Import Yamaha and Korg style files into the player's own library (never into the bundled styles). */
-import { importKorgStyles, importYamahaStyle, isKorgBank, validateStyle, YAMAHA_STYLE_EXTENSIONS, type Style } from '@ekidongo/engine';
+/** Import Yamaha, Korg and Roland style files into the player's own library (never into the bundled styles). */
+import { importKorgStyles, importRolandStyle, importYamahaStyle, isKorgBank, isRolandStyle, ROLAND_STYLE_EXTENSIONS, validateStyle, YAMAHA_STYLE_EXTENSIONS, type Style } from '@ekidongo/engine';
 import { open as openDialog } from '@tauri-apps/plugin-dialog';
 import { listStyleFiles, readMidiFile, saveUserStyle } from '../bridge.ts';
 import { reportError } from '../observability.ts';
@@ -11,9 +11,10 @@ const folderName = (path: string) => path.split(/[\\/]/).slice(-2, -1)[0] ?? '';
 const slug = (t: string) => t.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '');
 const sameBytes = (a: Uint8Array, b: Uint8Array) => a.length === b.length && a.every((x, i) => x === b[i]);
 
-/** The styles in one file: one for a Yamaha style, any number for a Korg Pa bank (USER01.STY, BANK01.STY). */
+/** The styles in one file: one for a Yamaha or Roland style, any number for a Korg Pa bank (USER01.STY, BANK01.STY). */
 function stylesIn(bytes: Uint8Array, file: string): { styles: Style[]; korg: boolean } {
   if (isKorgBank(bytes)) return { styles: importKorgStyles(bytes, file).styles, korg: true };
+  if (isRolandStyle(bytes)) return { styles: [importRolandStyle(bytes, file).style], korg: false };
   return { styles: [importYamahaStyle(bytes, file).style], korg: false };
 }
 
@@ -76,7 +77,7 @@ export async function importStyleFiles(paths: string[]) {
 
 async function pickFiles(): Promise<void> {
   try {
-    const picked = await openDialog({ multiple: true, directory: false, filters: [{ name: 'Style files (Yamaha, Korg)', extensions: [...YAMAHA_STYLE_EXTENSIONS] }] });
+    const picked = await openDialog({ multiple: true, directory: false, filters: [{ name: 'Style files (Yamaha, Korg, Roland)', extensions: [...YAMAHA_STYLE_EXTENSIONS, ...ROLAND_STYLE_EXTENSIONS] }] });
     const paths = Array.isArray(picked) ? picked : typeof picked === 'string' ? [picked] : [];
     if (paths.length) await importStyleFiles(paths);
   } catch (e) {
@@ -91,7 +92,7 @@ async function pickFolder(): Promise<void> {
     const dir = await openDialog({ directory: true, multiple: false });
     if (typeof dir !== 'string') return;
     const paths = await listStyleFiles(dir);
-    if (!paths.length) return say(msg, 'No Yamaha or Korg style files in that folder.');
+    if (!paths.length) return say(msg, 'No Yamaha, Korg or Roland style files in that folder.');
     await importStyleFiles(paths);
   } catch (e) {
     reportError(e, { step: 'import-yamaha-folder' });

@@ -13,6 +13,7 @@ export * from './record/take-smf.ts';
 export * from './record/thru-mirror.ts';
 export * from './import/yamaha.ts';
 export { importKorgStyles, isKorgBank, type KorgImport } from './import/korg/convert.ts';
+export { importRolandStyle, isRolandStyle, ROLAND_STYLE_EXTENSIONS, type RolandImport } from './import/roland/convert.ts';
 export * from './audio/onsets.ts';
 export * from './audio/loop.ts';
 export * from './play/repitch.ts';

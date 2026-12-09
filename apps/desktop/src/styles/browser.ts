@@ -2,7 +2,7 @@
 import { $, el } from '../ui/dom.ts';
 import { catalog, creditOf, currentStyle, kindOf, onCatalogChange, selectStyle } from './catalog.ts';
 
-const CATEGORY_ORDER = ['My styles', 'Yamaha (yours)', 'Korg (yours)', 'African', 'East African', 'Church', 'Caribbean', 'Latin', 'Pop & RnB', 'Ballroom & March'];
+const CATEGORY_ORDER = ['My styles', 'Yamaha (yours)', 'Korg (yours)', 'Roland (yours)', 'African', 'East African', 'Church', 'Caribbean', 'Latin', 'Pop & RnB', 'Ballroom & March'];
 let category = 'All';
 
 export const browserOpen = () => !$('browser').hidden;
