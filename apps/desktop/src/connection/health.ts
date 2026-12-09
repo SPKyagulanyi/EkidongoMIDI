@@ -2,7 +2,8 @@
  * Keyboard connection health: notice a dropout, reconnect, recover.
  *
  * A USB keyboard can drop out mid-song (a loose cable, a charger plugged in). Rust reports it
- * ("midi-health"): the port left Windows' list, or sending to it fails. The app then reconnects by
+ * ("midi-health"): the port left Windows' list, sending to it fails, or (Roland pianos) it stops
+ * answering the app's "are you still there?" question (src-tauri/src/alive.rs). The app then reconnects by
  * itself as soon as the keyboard is back. If that does not bring the sound back (Windows' MIDI service
  * can keep failing a program after a dropout, until the program or the service restarts), it offers
  * to restart Windows' MIDI service or the app. Everything is written to the log.
@@ -86,8 +87,10 @@ function onHealth(h: MidiHealth): void {
   if (h.connection !== connectionId || health === 'fixing') return; // an old connection, or recovering
   logEvent(h.state === 'lost' ? 'warn' : 'info', `keyboard ${h.state}: ${h.reason}`);
   if (h.state === 'lost') {
-    // Sends failing again right after a reconnect: opening the port again is not enough.
-    if (h.reason.startsWith('sending') && performance.now() - lastAutoReconnect < RECOVERY_WINDOW_MS) return setHealth('stuck');
+    // Sends failing (or the keyboard not answering) again right after a reconnect: opening the port
+    // again is not enough.
+    const repeat = h.reason.startsWith('sending') || h.reason.startsWith('the keyboard stopped answering');
+    if (repeat && performance.now() - lastAutoReconnect < RECOVERY_WINDOW_MS) return setHealth('stuck');
     setHealth('lost');
     // Sends failing with the keyboard still listed: it is opened again at once. Unplugged: the loop
     // waits for it (and polls, in case "back" is missed).

@@ -1,13 +1,14 @@
 //! The keyboard connection: a MIDI output with its scheduler thread, the keyboard input, and the
 //! commands that schedule, pass through and silence.
 
+use crate::alive::Alive;
 use crate::ports::find_input;
 use crate::scheduler::{self, Ev, Msg};
 use crate::thru::{on_input, Duplicates, Thru};
 use crate::{applog, AppState};
 use midir::{MidiInputConnection, MidiOutput};
 use serde::Serialize;
-use std::sync::mpsc;
+use std::sync::{mpsc, Arc};
 use std::thread::JoinHandle;
 use tauri::{AppHandle, Emitter, State};
 
@@ -35,6 +36,8 @@ impl Worker {
 pub(crate) struct Connection {
     /// Counts connections, so the watcher can tell a new one from the old.
     pub(crate) id: u64,
+    /// Asks a Roland keyboard "are you still there?"; dropped first, so it stops asking.
+    alive: Option<Arc<Alive>>,
     /// The MIDI output; None when sound is made in the window.
     out: Option<Worker>,
     input: Option<MidiInputConnection<()>>,
@@ -47,6 +50,7 @@ pub(crate) struct Connection {
 
 impl Drop for Connection {
     fn drop(&mut self) {
+        self.alive = None;
         if let Some(input) = self.input.take() {
             input.close();
         }
@@ -175,6 +179,11 @@ fn open_connection(
         None => None,
     };
     let tx = out.as_ref().map(|w| w.tx.clone());
+    // The alive check needs both directions: the question goes out, the answer comes back in.
+    let alive = match (&tx, &input, &output) {
+        (Some(tx), Some(_), Some(name)) => Some(Arc::new(Alive::start(app.clone(), tx.clone(), name.clone(), state.answering.clone(), id))),
+        _ => None,
+    };
 
     let input_conn = match &input {
         Some(input) => {
@@ -182,12 +191,16 @@ fn open_connection(
             let thru = state.thru.clone();
             let tx_in = tx.clone();
             let app_in = app.clone();
+            let alive_in = alive.clone();
             let mut seen = Duplicates::default();
             Some(
                 mi.connect(
                     &in_port,
                     "ekidongo-in",
                     move |_stamp, msg, _| {
+                        if alive_in.as_ref().is_some_and(|a| a.on_input(msg)) {
+                            return; // the keyboard answering "still here"
+                        }
                         if !seen.is_copy(msg) {
                             on_input(msg, &thru, tx_in.as_ref(), &app_in);
                         }
@@ -200,7 +213,7 @@ fn open_connection(
         None => None,
     };
 
-    Ok(Connection { id, out, input: input_conn, input_name: input, output_name: output.unwrap_or_default(), keyboard })
+    Ok(Connection { id, alive, out, input: input_conn, input_name: input, output_name: output.unwrap_or_default(), keyboard })
 }
 
 #[tauri::command]

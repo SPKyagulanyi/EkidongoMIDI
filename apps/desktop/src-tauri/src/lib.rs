@@ -12,6 +12,7 @@
 //!   right hand into its own synthesizer), and with no keyboard there is no input.
 
 
+mod alive;
 mod applog;
 mod audio_capture;
 mod builtin_sound;
@@ -48,6 +49,8 @@ pub(crate) struct AppState {
     /// The plugin host program, while plugin instruments are in use.
     pub(crate) plugin_host: Mutex<Option<plugins::HostProc>>,
     pub(crate) thru: Arc<RwLock<Thru>>,
+    /// Keyboards (output names) that have answered Roland alive checks; see `alive.rs`.
+    pub(crate) answering: Arc<Mutex<std::collections::HashSet<String>>>,
     /** Set to stop a SoundFont download (the part already fetched is kept, to continue later). */
     pub(crate) cancel_download: std::sync::atomic::AtomicBool,
 }
