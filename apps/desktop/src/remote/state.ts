@@ -6,7 +6,7 @@ import type { EngineStatus } from '@ekidongo/engine';
 import { CONTROL_ACTIONS, type ControlAction } from '../controls.ts';
 import { lightsFor, type Light } from '../controls/lights-model.ts';
 import { sectionName } from '../perform/section-names.ts';
-import { inRange, pianoRows, PIANO_SETTINGS, type PianoRow, type PianoValues } from '../piano/model.ts';
+import { canSet, pianoRows, PIANO_SETTINGS, type PianoRow, type PianoValues } from '../piano/model.ts';
 import type { PianoSetting } from '../bridge.ts';
 
 /** What the phone has buttons for (registrations come as "reg" with a number). */
@@ -35,6 +35,8 @@ export interface PhoneState {
   piano: PianoRow[] | null;
   /** The piano's metronome, on or off; null when the piano doesn't answer. */
   metronome: boolean | null;
+  /** Headphones are plugged into the piano (its speakers are off). */
+  headphones: boolean;
 }
 
 export interface PhoneContext {
@@ -69,6 +71,7 @@ export function phoneState(s: EngineStatus, ctx: PhoneContext): PhoneState {
     song: ctx.song,
     piano: pianoRows(ctx.piano ?? null),
     metronome: ctx.piano?.metronome == null ? null : ctx.piano.metronome === 1,
+    headphones: ctx.piano?.headphones === 1,
   };
 }
 
@@ -81,7 +84,7 @@ export type PhoneRequest =
 export function readPhoneRequest(r: { action: string; n?: number }): PhoneRequest | null {
   if (r.action === 'reg') return Number.isInteger(r.n) && r.n! >= 0 && r.n! < 8 ? { kind: 'reg', index: r.n! } : null;
   const setting = PIANO_SETTINGS.find((s) => s === r.action);
-  if (setting) return r.n !== undefined && inRange(setting, r.n) ? { kind: 'piano', setting, value: r.n } : null;
+  if (setting) return r.n !== undefined && canSet(setting, r.n) ? { kind: 'piano', setting, value: r.n } : null;
   const a = r.action as ControlAction;
   return CONTROL_ACTIONS.includes(a) && PHONE_ACTIONS.includes(a) ? { kind: 'action', action: a } : null;
 }

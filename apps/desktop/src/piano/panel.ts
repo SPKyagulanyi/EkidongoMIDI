@@ -7,6 +7,7 @@ import { status } from '../app.ts';
 import type { PianoSetting } from '../bridge.ts';
 import { $, say } from '../ui/dom.ts';
 import { BRILLIANCE_ZERO, METRONOME_BEATS, PIANO_RANGE, shown, signed, type PianoValues } from './model.ts';
+import { initHeadphonesNote } from './headphones.ts';
 import { initPianoReports, onPianoChange, pianoValues, readPiano, setPiano } from './piano.ts';
 
 /** The row holding a control (its label), hidden when the piano lacks the setting. */
@@ -67,6 +68,7 @@ function slider(id: string, label: string, setting: PianoSetting, toPiano: (n: n
 
 export function initPianoPanel(): void {
   initPianoReports();
+  initHeadphonesNote();
   onPianoChange(() => show(pianoValues()));
   $('pianoBeat').replaceChildren(...METRONOME_BEATS.map((b, i) => new Option(i === 0 ? '0/4 (no accent)' : b, String(i))));
   slider('pianoVolume', 'pianoVolumeValue', 'masterVolume', (n) => n, String);

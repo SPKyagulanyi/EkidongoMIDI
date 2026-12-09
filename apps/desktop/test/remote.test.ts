@@ -26,13 +26,14 @@ describe('what the phone shows', () => {
 });
 
 describe("the piano's settings on the phone", () => {
-  const piano = { ambience: 10, brilliance: 61, keyTouch: 0, masterVolume: 98, metronome: 1, metronomeBeat: 3, metronomeVolume: 5, tempo: 108 };
+  const piano = { ambience: 10, brilliance: 61, keyTouch: 0, masterVolume: 98, metronome: 1, metronomeBeat: 3, metronomeVolume: 5, tempo: 108, headphones: 1 };
 
   it('shows − / + rows only when the piano answers, stopping at the ends of each range', () => {
     const none = phoneState(status(), { regs: [], song: null });
     expect([none.piano, none.metronome]).toEqual([null, null]);
     const p = phoneState(status(), { regs: [], song: null, piano });
     expect(p.metronome).toBe(true);
+    expect(p.headphones).toBe(true);
     expect(p.piano).toEqual([
       { setting: 'masterVolume', label: 'Volume', shown: '98', down: 93, up: 100 },
       { setting: 'ambience', label: 'Ambience', shown: '10', down: 9, up: null },
@@ -56,6 +57,7 @@ describe("the piano's settings on the phone", () => {
     expect(readPhoneRequest({ action: 'keyTouch' })).toBeNull();
     expect(readPhoneRequest({ action: 'metronome', n: 1 })).toEqual({ kind: 'piano', setting: 'metronome', value: 1 });
     expect(readPhoneRequest({ action: 'masterVolume', n: 101 })).toBeNull();
+    expect(readPhoneRequest({ action: 'headphones', n: 0 })).toBeNull(); // the piano only reports it
   });
 });
 

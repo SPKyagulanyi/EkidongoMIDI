@@ -4,7 +4,7 @@
  */
 import { listen } from '@tauri-apps/api/event';
 import { pianoGet, pianoSet, type PianoSetting } from '../bridge.ts';
-import { inRange, PIANO_SETTINGS, type PianoValues } from './model.ts';
+import { canSet, PIANO_SETTINGS, type PianoValues } from './model.ts';
 
 let values: PianoValues | null = null;
 const listeners = new Set<() => void>();
@@ -30,7 +30,7 @@ export async function readPiano(): Promise<PianoValues | null> {
 
 /** Change one setting on the piano. Throws when the piano can't be reached. */
 export async function setPiano(setting: PianoSetting, value: number): Promise<void> {
-  if (!inRange(setting, value)) return;
+  if (!canSet(setting, value)) return;
   await pianoSet(setting, value);
   if (values) values = { ...values, [setting]: value };
   changed();

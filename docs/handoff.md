@@ -35,6 +35,7 @@ All of this round is committed and pushed (see `git log`; last: `5eb5fd0`, 9 Dec
 | Settings › Piano: Ambience, Brilliance, Key Touch on the piano itself, via Roland SysEx; shown only when the piano answers | `src-tauri/src/roland.rs`, `piano.rs`, `desktop/src/piano/panel.ts` |
 | Piano settings on the phone remote (− / + rows) and kept in step: the app greets the piano once per connection ("app connected" + application mode Top), after which the piano reports changes made on its buttons; Settings and the phone follow them | `piano.rs`, `desktop/src/piano/model.ts`, `piano.ts`, `remote/state.ts`, `remote/phone.html` |
 | Piano volume (same as its volume buttons) and its metronome (on/off, tempo with "Band's tempo", beat, volume) in Settings › Piano; volume and metronome on/off on the phone. Settings live in one table with read/write addresses and sizes (tempo is 2 bytes) | `src-tauri/src/piano_setting.rs`, `desktop/src/piano/` |
+| Headphones: while headphones are plugged into the piano (its speakers off), a note on the main page and on the phone says so. Read only (01 00 01 10); the backend refuses writes. Checked by the user plugging headphones in and out | `piano_setting.rs`, `desktop/src/piano/headphones.ts` |
 
 Checked on 9 Dec: the remote's lockout and host check from the user's Pixel 7 Pro over Wi-Fi (via adb);
 the alive check against the FP-30X (it answers); all 21 Roland styles import, Bossa Nova played on the

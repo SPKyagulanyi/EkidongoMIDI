@@ -8,13 +8,16 @@ import type { PianoSetting } from '../bridge.ts';
 export type PianoValues = Record<PianoSetting, number | null>;
 
 export const PIANO_SETTINGS: readonly PianoSetting[] = [
-  'ambience', 'brilliance', 'keyTouch', 'masterVolume', 'metronome', 'metronomeBeat', 'metronomeVolume', 'tempo',
+  'ambience', 'brilliance', 'keyTouch', 'masterVolume', 'metronome', 'metronomeBeat', 'metronomeVolume', 'tempo', 'headphones',
 ];
+
+/** What the piano only reports (the app never writes it). */
+export const READ_ONLY: readonly PianoSetting[] = ['headphones'];
 
 /** The values the piano takes (the FP-30X's). */
 export const PIANO_RANGE: Record<PianoSetting, readonly [number, number]> = {
   ambience: [0, 10], brilliance: [54, 74], keyTouch: [0, 5], masterVolume: [0, 100],
-  metronome: [0, 1], metronomeBeat: [0, 5], metronomeVolume: [0, 10], tempo: [10, 500],
+  metronome: [0, 1], metronomeBeat: [0, 5], metronomeVolume: [0, 10], tempo: [10, 500], headphones: [0, 1],
 };
 
 /** Brilliance is sent as 64 ± the shown value. */
@@ -27,7 +30,7 @@ export const METRONOME_BEATS = ['0/4', '2/4', '3/4', '4/4', '5/4', '6/4'] as con
 
 const LABEL: Record<PianoSetting, string> = {
   ambience: 'Ambience', brilliance: 'Brilliance', keyTouch: 'Key Touch', masterVolume: 'Volume',
-  metronome: 'Metronome', metronomeBeat: 'Beat', metronomeVolume: 'Metronome volume', tempo: 'Tempo',
+  metronome: 'Metronome', metronomeBeat: 'Beat', metronomeVolume: 'Metronome volume', tempo: 'Tempo', headphones: 'Headphones',
 };
 
 export const signed = (n: number) => (n > 0 ? `+${n}` : String(n));
@@ -43,6 +46,11 @@ export function shown(setting: PianoSetting, value: number): string {
 
 export const inRange = (setting: PianoSetting, value: number) =>
   Number.isInteger(value) && value >= PIANO_RANGE[setting][0] && value <= PIANO_RANGE[setting][1];
+
+/** A value the app may send: in range, and not a setting the piano only reports. */
+export const canSet = (setting: PianoSetting, value: number) => !READ_ONLY.includes(setting) && inRange(setting, value);
+
+export const HEADPHONES_NOTE = "Headphones are plugged into the piano: its speakers are off, so you and the band are heard in the headphones only.";
 
 /** The settings the phone steps with − / +, and by how much. */
 const PHONE_STEPS: readonly (readonly [PianoSetting, number])[] = [

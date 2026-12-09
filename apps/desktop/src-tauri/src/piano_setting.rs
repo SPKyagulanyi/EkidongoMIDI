@@ -25,9 +25,11 @@ pub enum Setting {
     MetronomeVolume,
     /// The tempo of the piano's metronome (and its song player), in beats per minute.
     Tempo,
+    /// Headphones plugged into the piano (1), which silences its speakers. Read only.
+    Headphones,
 }
 
-const ALL: [Setting; 8] = [
+const ALL: [Setting; 9] = [
     Setting::Ambience,
     Setting::Brilliance,
     Setting::KeyTouch,
@@ -36,6 +38,7 @@ const ALL: [Setting; 8] = [
     Setting::MetronomeBeat,
     Setting::MetronomeVolume,
     Setting::Tempo,
+    Setting::Headphones,
 ];
 
 impl Setting {
@@ -50,15 +53,17 @@ impl Setting {
             Setting::MetronomeBeat => [0x01, 0x00, 0x02, 0x1F],
             Setting::MetronomeVolume => [0x01, 0x00, 0x02, 0x21],
             Setting::Tempo => [0x01, 0x00, 0x01, 0x08],
+            Setting::Headphones => [0x01, 0x00, 0x01, 0x10],
         }
     }
 
-    /// Where a new value is written.
-    pub(crate) fn write_address(self) -> Address {
+    /// Where a new value is written; None for what the app may only read.
+    pub(crate) fn write_address(self) -> Option<Address> {
         match self {
-            Setting::Metronome => [0x01, 0x00, 0x03, 0x1A],
-            Setting::Tempo => [0x01, 0x00, 0x03, 0x09],
-            other => other.read_address(),
+            Setting::Metronome => Some([0x01, 0x00, 0x03, 0x1A]),
+            Setting::Tempo => Some([0x01, 0x00, 0x03, 0x09]),
+            Setting::Headphones => None,
+            other => Some(other.read_address()),
         }
     }
 
@@ -105,7 +110,9 @@ mod tests {
 
     #[test]
     fn the_metronome_is_switched_at_one_address_and_read_at_another() {
-        assert_eq!(Setting::Metronome.write_address(), [1, 0, 3, 0x1A]);
+        assert_eq!(Setting::Metronome.write_address(), Some([1, 0, 3, 0x1A]));
+        assert_eq!(Setting::Headphones.write_address(), None);
+        assert_eq!(Setting::reported_at([1, 0, 1, 0x10]), Some(Setting::Headphones));
         assert_eq!(Setting::reported_at([1, 0, 1, 0x0F]), Some(Setting::Metronome));
         assert_eq!(Setting::reported_at([1, 0, 3, 0x1A]), None);
         assert_eq!(Setting::reported_at([1, 0, 2, 0x1A]), Some(Setting::Ambience));

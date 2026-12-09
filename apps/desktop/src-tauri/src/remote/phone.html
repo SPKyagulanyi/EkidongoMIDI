@@ -35,6 +35,7 @@
   .reg.empty { opacity: 0.4; }
   h2 { font-size: 13px; text-transform: uppercase; letter-spacing: 0.06em; color: var(--muted); margin: 14px 0 6px; }
   #reset { color: var(--danger); }
+  .note { margin: 0 0 8px; padding: 10px 12px; border: 1px solid var(--accent); border-radius: 12px; color: var(--accent); }
   .step { display: grid; grid-template-columns: 58px minmax(0, 1fr) 58px; gap: 8px; align-items: center; margin-bottom: 8px; }
   .step div { text-align: center; } .step b { display: block; font-size: 20px; } .step span { color: var(--muted); font-size: 13px; }
   .step button { font-size: 26px; }
@@ -83,6 +84,7 @@
   </div>
   <div id="piano" hidden>
     <h2>Piano</h2>
+    <p id="headphones" class="note" hidden>Headphones are plugged into the piano: its speakers are off.</p>
     <div id="pianoRows"></div>
     <div class="grid" id="metronomeRow" hidden><button id="metronome" data-a="metronome">Metronome</button></div>
   </div>
@@ -170,6 +172,7 @@
     });
     $('piano').hidden = !s.piano && s.metronome === null;
     $('metronomeRow').hidden = s.metronome === null;
+    $('headphones').hidden = !s.headphones;
     if (s.metronome !== null) {
       $('metronome').classList.toggle('on', s.metronome);
       $('metronome').textContent = s.metronome ? 'Metronome: on' : 'Metronome: off';

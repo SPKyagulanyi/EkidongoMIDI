@@ -99,8 +99,9 @@ pub async fn piano_get(state: State<'_, AppState>, setting: Setting) -> Result<O
 
 #[tauri::command]
 pub fn piano_set(state: State<'_, AppState>, setting: Setting, value: u16) -> Result<(), String> {
+    let address = setting.write_address().ok_or("the piano only reports that setting")?;
     let (tx, _) = link(&state)?;
-    tx.send(Msg::Now(roland::write(setting.write_address(), &setting.encode(value)))).map_err(|e| e.to_string())
+    tx.send(Msg::Now(roland::write(address, &setting.encode(value)))).map_err(|e| e.to_string())
 }
 
 #[cfg(test)]
@@ -130,7 +131,7 @@ mod tests {
         assert!(answers.on_input(&roland::write(Setting::Tempo.read_address(), &[0, 96])));
         assert_eq!(*reported.lock().unwrap(), vec![(Setting::Ambience, 5), (Setting::Tempo, 96)]);
         // Other Roland data is kept from the band but reported to nobody; a note is never an answer.
-        assert!(answers.on_input(&roland::write([1, 0, 1, 0x10], &[1])));
+        assert!(answers.on_input(&roland::write([1, 0, 1, 0x11], &[1])));
         assert_eq!(reported.lock().unwrap().len(), 2);
         assert!(!answers.on_input(&[0x90, 60, 100]));
     }
