@@ -119,7 +119,7 @@
       ? { method: 'POST', headers: { 'X-Pin': pin, 'Content-Type': 'application/json' }, body: JSON.stringify(body) }
       : { headers: { 'X-Pin': pin }, cache: 'no-store' });
     if (r.status === 403) { showPin(pin ? 'That PIN is not right.' : ''); throw new Error('pin'); }
-    if (r.status === 429) { showPin('Too many wrong PINs: wait half a minute.'); throw new Error('pin'); }
+    if (r.status === 429) { showPin('Too many wrong PINs from this phone: wait a few minutes.'); throw new Error('pin'); }
     if (!r.ok) throw new Error(String(r.status));
     return r;
   }

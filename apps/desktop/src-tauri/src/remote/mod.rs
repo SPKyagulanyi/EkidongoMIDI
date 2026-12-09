@@ -3,13 +3,15 @@
 //! sections, registrations and songs. Actions reach the window as "remote-action", which runs them
 //! like a pedal press; the window sends the band's state with `remote_state` for the phone to show.
 
+mod gate;
 mod http;
 
 use crate::AppState;
-use http::{parse_request, route, Gate, Response, MAX_REQUEST};
+use gate::Gate;
+use http::{parse_request, route, Response, MAX_REQUEST};
 use serde::Serialize;
 use std::io::{Read, Write};
-use std::net::{TcpListener, TcpStream, UdpSocket};
+use std::net::{IpAddr, TcpListener, TcpStream, UdpSocket};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
@@ -56,7 +58,7 @@ fn qr_svg(text: &str) -> Result<String, String> {
     Ok(code.render::<qrcode::render::svg::Color>().min_dimensions(200, 200).quiet_zone(true).build())
 }
 
-fn serve(mut stream: TcpStream, shared: &Shared, app: &AppHandle) {
+fn serve(mut stream: TcpStream, from: IpAddr, shared: &Shared, app: &AppHandle) {
     let _ = stream.set_read_timeout(Some(Duration::from_secs(5)));
     let _ = stream.set_write_timeout(Some(Duration::from_secs(5)));
     let mut buf = Vec::with_capacity(1024);
@@ -77,7 +79,7 @@ fn serve(mut stream: TcpStream, shared: &Shared, app: &AppHandle) {
     let state = shared.state.lock().map(|s| s.clone()).unwrap_or_default();
     let (resp, action) = {
         let Ok(mut gate) = shared.gate.lock() else { return };
-        route(&req, &mut gate, &shared.pin, &state, Instant::now())
+        route(&req, from, &mut gate, &shared.pin, &state, Instant::now())
     };
     if let Some(a) = action {
         let _ = app.emit("remote-action", a);
@@ -109,10 +111,10 @@ pub fn start_remote(app: AppHandle, state: State<'_, AppState>, pin: String) -> 
         .spawn(move || {
             while !stop2.load(Ordering::Relaxed) {
                 match listener.accept() {
-                    Ok((stream, _)) => {
+                    Ok((stream, peer)) => {
                         let _ = stream.set_nonblocking(false);
                         let (shared, app) = (shared2.clone(), app.clone());
-                        let _ = std::thread::Builder::new().name("phone-remote-req".into()).spawn(move || serve(stream, &shared, &app));
+                        let _ = std::thread::Builder::new().name("phone-remote-req".into()).spawn(move || serve(stream, peer.ip(), &shared, &app));
                     }
                     Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => std::thread::sleep(Duration::from_millis(30)),
                     Err(_) => std::thread::sleep(Duration::from_millis(200)),
