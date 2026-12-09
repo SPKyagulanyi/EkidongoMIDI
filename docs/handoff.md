@@ -1,7 +1,7 @@
-# Handoff: where the B/C/D roadmap stands (2026-12-08)
+# Handoff: where the B/C/D roadmap stands (2026-12-09)
 
 Plan and progress: `docs/roadmap-b-c-d.md` (the "Progress" section is kept up to date).
-All of this round is committed (see `git log`). Commit or push only when the user asks. Commit or push only when the user asks.
+All of this round is committed and pushed (see `git log`; last: `5eb5fd0`, 9 Dec). Commit or push only when the user asks, and ask again for each commit.
 
 ## Done
 
@@ -21,6 +21,30 @@ All of this round is committed (see `git log`). Commit or push only when the use
 | C3 | Plugin instruments (CLAP and VST3), in a separate host program; tried with Surge XT | `src-tauri/src/bin/ekidongo-plugin-host/`, `src-tauri/src/plugins.rs`, `desktop/src/plugins/` |
 | C1 | Chord chart → backing track, ▶ Play chart, Save backing as MIDI | `engine/src/song/chart.ts`, `engine/src/play/song-driver.ts`, `engine/src/record/song-take.ts`, `desktop/src/song-player/` |
 
+### 9 Dec 2026
+
+| What | Where |
+|---|---|
+| CI: Gitleaks scans the whole git history for secrets (`secrets` job, pinned 8.30.1, checksum checked) | `.github/workflows/ci.yml` |
+| Phone remote, from a /security-review: wrong PINs counted per phone (5 in 5 min, then that phone waits; only time clears it) | `src-tauri/src/remote/gate.rs` |
+| Phone remote: requests naming the server by a host name are refused (421), against DNS rebinding | `src-tauri/src/remote/http.rs` |
+| Phone remote: "Phone can't connect?" tips in Settings (same Wi-Fi, firewall, Chrome's nearby-devices permission) | `index.html`, `desktop/src/remote/remote.css` |
+| Phone remote: a restart (New PIN) keeps port 8765; the old listener is joined before the new one binds | `src-tauri/src/remote/mod.rs` |
+| Connection: a Roland keyboard is asked "are you still there?" every 2 s (Roland alive check); no answer for 8 s = lost, reconnect; keyboards that never answer are left alone | `src-tauri/src/alive.rs`, `connection.rs`, `desktop/src/connection/health.ts` |
+| C4 Roland: `.STL` styles import into "Roland (yours)" (details in the roadmap's Progress) | `engine/src/import/roland/`, `tools/try-roland-import.ts` |
+| Settings › Piano: Ambience, Brilliance, Key Touch on the piano itself, via Roland SysEx; shown only when the piano answers | `src-tauri/src/roland.rs`, `piano.rs`, `desktop/src/piano/panel.ts` |
+
+Checked on 9 Dec: the remote's lockout and host check from the user's Pixel 7 Pro over Wi-Fi (via adb);
+the alive check against the FP-30X (it answers); all 21 Roland styles import, Bossa Nova played on the
+FP-30X over C and A minor; each piano setting writes and reads back, and Ambience 10 audibly lengthens a
+note's tail. 364 TypeScript tests and 43 Rust tests pass; typecheck, lint, clippy clean; CI green on every push.
+
+Found on the user's phone: Roland's Piano App (`jp.co.roland.RolandPianoApp`) holds the FP-30X SysEx
+address map (`assets/html/js/common/services/midiConnector.js`) and the 21 STL styles. The FP-30X
+answers reads at once but ignores writes until it gets DT1 01 00 03 06 = 1 ("an app is connected").
+Address map model 00 00 00 28; addresses worth trying later: keyboard mode 01 00 02 00 (leave alone:
+the user likes the layered sound), master volume 01 00 02 13, metronome 01 00 02 1F-23.
+
 Skipped at the user's request: B4 (Luganda/Swahili interface), for later.
 
 Checks at the end of the session (8 Dec, after C2): 351 TypeScript tests and the Rust tests pass; typecheck, lint and
@@ -30,10 +54,10 @@ piano unplugged and plugged back in (8 Dec).
 
 ## Next, in order
 
-1. **Piano controls** (9 Dec): Settings › Piano sets the piano's own Ambience, Brilliance and Key Touch through Roland SysEx (`src-tauri/src/roland.rs` messages, `piano.rs` reads and writes; `src/piano/panel.ts`). The panel shows only when the piano answers. Writes need the "app connected" message first (sent before each write). Checked on the FP-30X: each control reads back, Ambience audibly changes the tail.
-1. **C4** style imports: Korg Pa done and played on the piano (8 Dec). Roland (.STL) done (9 Dec): 21 styles from the Roland Piano App on the user's phone, kept in `private-test-styles/roland-piano-app/` (git-ignored), all import; Bossa Nova played on the FP-30X. Yamaha SFF GE and Ketron wait for files from the user: none publish free files the app can fetch (Ketron sells USB packs only; Yamaha's site refuses automated downloads). C3: VST3 host messages built and checked with Steinberg's mda instruments (8 Dec; `mda-vst3.vst3` installed in the user's VST3 folder). (Installer checked 8 Dec: the release setup.exe installs `ekidongo-plugin-host.exe` next to the app and the uninstaller removes it; the release host starts and scans Surge XT.)
-2. Checks that need hardware: C6 with a real pad controller, C5 from a real phone (Windows Firewall asks the first time), C2 by ear on the piano (does the loop land with the MIDI drums?).
-3. D1, D2, D4 need the user (piano sessions, a signing certificate purchase, real footswitch).
+1. **C4** style imports: Korg Pa done and played on the piano (8 Dec). Roland (.STL) done (9 Dec): 21 styles from the Roland Piano App on the user's phone, kept in `private-test-styles/roland-piano-app/` (git-ignored, Roland's copyright: never commit), all import; Bossa Nova played on the FP-30X. Roland left-outs (could come later): the minor/7th recordings, pitch bends, the second container's extras. Yamaha SFF GE and Ketron wait for files from the user: none publish free files the app can fetch (Ketron sells USB packs only; Yamaha's site refuses automated downloads). C3: VST3 host messages built and checked with Steinberg's mda instruments (8 Dec; `mda-vst3.vst3` installed in the user's VST3 folder). (Installer checked 8 Dec: the release setup.exe installs `ekidongo-plugin-host.exe` next to the app and the uninstaller removes it; the release host starts and scans Surge XT.)
+2. Checks that need hardware: C6 with a real pad controller, C2 by ear on the piano (does the loop land with the MIDI drums?). C5 from a real phone was done 9 Dec.
+3. Offered, not asked for yet: typing your own phone-remote PIN; turning Windows Firewall logging back off (an admin command the user runs).
+4. D1, D2, D4 need the user (piano sessions, a signing certificate purchase, real footswitch).
 
 ## Clean-ups done (7 Dec 2026)
 
@@ -58,6 +82,15 @@ their own files.
 - Record the piano's sound for checks: ffmpeg dshow `audio=Line (2- Roland Digital Piano)`, always with
   `-t`, never kill ffmpeg.
 - Surge XT 1.3.4 (portable, GPL) is installed in `%LOCALAPPDATA%\Programs\Common\CLAP\Surge Synth Team\` for C3 tests (its VST3 is linked into `%LOCALAPPDATA%\Programs\Common\VST3` by a junction). The host answers `{"cmd":"meter"}` with the peak level and how many events came late: use it to check plugin sound without ears.
+- The user's Android phone (Pixel 7 Pro) can be driven with adb for remote checks. If adb traffic leaves
+  over mobile data, turn data off (`adb shell svc data disable`, back on afterwards). Chrome on the
+  phone needs Settings › Apps › Chrome › Nearby devices allowed to reach the LAN page
+  (`ERR_LOCAL_NETWORK_PERMISSION_MISSING` otherwise). The PC firewall rule for port 8765 was added by
+  the user in an admin PowerShell.
+- Default phone-remote port is 8765; the PIN shows in Settings › Phone remote (New PIN makes another).
+- In the dev app, Tauri commands can be called from DevTools: `window.__TAURI_INTERNALS__.invoke('piano_get', {setting: 'ambience'})`;
+  `invoke('schedule', {events: [{t: await invoke('clock_now'), data: [...]}]})` sends raw MIDI/SysEx.
+- `node tools/try-roland-import.ts <folder>` reports every `.STL` in a folder (tempo, meter, sections, warnings).
 - cpal must stay on 0.17 (0.18 clashes with midir's alsa-sys).
 - In this Windows shell, backslashes in heredocs and inline Python get mangled: use the Edit tool for
   strings with backslashes.
