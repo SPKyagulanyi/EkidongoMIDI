@@ -4,11 +4,10 @@
 //! still "works" (Windows' MIDI service can swallow messages after a USB dropout), so the app
 //! reconnects. A keyboard that never answers (not a Roland piano) is simply not asked again.
 //!
-//! Message layout: F0 41 10 00 00 00 28, 11 (read) or 12 (data), the address 01 00 08 01, the size or
-//! value, the Roland checksum, F7.
+//! The read is Roland's RQ1 at address 01 00 08 01 (see `roland.rs`).
 
 use crate::scheduler::{self, Msg};
-use crate::{applog, connection};
+use crate::{applog, connection, roland};
 use std::collections::HashSet;
 use std::sync::mpsc;
 use std::sync::{Arc, Mutex};
@@ -22,24 +21,16 @@ const LOST_AFTER_MS: f64 = 8000.0;
 /// Unanswered requests after which a keyboard that has never answered is left alone.
 const GIVE_UP_AFTER: u32 = 3;
 
-const HEADER: [u8; 7] = [0xF0, 0x41, 0x10, 0x00, 0x00, 0x00, 0x28];
-const ADDRESS: [u8; 4] = [0x01, 0x00, 0x08, 0x01];
-
-/// The Roland checksum: the bytes after the command, summed, then what makes the total a multiple of 128.
-fn checksum(bytes: &[u8]) -> u8 {
-    let sum: u32 = bytes.iter().map(|&b| u32::from(b)).sum();
-    ((128 - sum % 128) % 128) as u8
-}
+const ADDRESS: roland::Address = [0x01, 0x00, 0x08, 0x01];
 
 /// RQ1 for one byte at the alive-check address.
 pub(crate) fn request() -> Vec<u8> {
-    let body = [ADDRESS.as_slice(), &[0, 0, 0, 1]].concat();
-    [HEADER.as_slice(), &[0x11], &body, &[checksum(&body), 0xF7]].concat()
+    roland::read(ADDRESS, 1)
 }
 
-/// Whether this message is the keyboard's answer (any device ID).
+/// Whether this message is the keyboard's answer.
 pub(crate) fn is_answer(msg: &[u8]) -> bool {
-    msg.len() >= 14 && msg[..2] == HEADER[..2] && msg[3..7] == HEADER[3..] && msg[7] == 0x12 && msg[8..12] == ADDRESS
+    roland::answer(msg).is_some_and(|(a, _)| a == ADDRESS)
 }
 
 #[derive(Debug, PartialEq)]

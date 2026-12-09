@@ -2,6 +2,7 @@
 //! commands that schedule, pass through and silence.
 
 use crate::alive::Alive;
+use crate::piano::Answers;
 use crate::ports::find_input;
 use crate::scheduler::{self, Ev, Msg};
 use crate::thru::{on_input, Duplicates, Thru};
@@ -38,6 +39,8 @@ pub(crate) struct Connection {
     pub(crate) id: u64,
     /// Asks a Roland keyboard "are you still there?"; dropped first, so it stops asking.
     alive: Option<Arc<Alive>>,
+    /// The piano's answers to reads of its settings (`piano.rs`), with an input and an output.
+    answers: Option<Arc<Answers>>,
     /// The MIDI output; None when sound is made in the window.
     out: Option<Worker>,
     input: Option<MidiInputConnection<()>>,
@@ -184,6 +187,7 @@ fn open_connection(
         (Some(tx), Some(_), Some(name)) => Some(Arc::new(Alive::start(app.clone(), tx.clone(), name.clone(), state.answering.clone(), id))),
         _ => None,
     };
+    let answers = (tx.is_some() && input.is_some()).then(|| Arc::new(Answers::default()));
 
     let input_conn = match &input {
         Some(input) => {
@@ -192,14 +196,15 @@ fn open_connection(
             let tx_in = tx.clone();
             let app_in = app.clone();
             let alive_in = alive.clone();
+            let answers_in = answers.clone();
             let mut seen = Duplicates::default();
             Some(
                 mi.connect(
                     &in_port,
                     "ekidongo-in",
                     move |_stamp, msg, _| {
-                        if alive_in.as_ref().is_some_and(|a| a.on_input(msg)) {
-                            return; // the keyboard answering "still here"
+                        if alive_in.as_ref().is_some_and(|a| a.on_input(msg)) || answers_in.as_ref().is_some_and(|a| a.on_input(msg)) {
+                            return; // the keyboard answering "still here", or a read of its settings
                         }
                         if !seen.is_copy(msg) {
                             on_input(msg, &thru, tx_in.as_ref(), &app_in);
@@ -213,7 +218,14 @@ fn open_connection(
         None => None,
     };
 
-    Ok(Connection { id, alive, out, input: input_conn, input_name: input, output_name: output.unwrap_or_default(), keyboard })
+    Ok(Connection { id, alive, answers, out, input: input_conn, input_name: input, output_name: output.unwrap_or_default(), keyboard })
+}
+
+impl Connection {
+    /// The way to the piano's settings: its output and the answers coming back. None without both.
+    pub(crate) fn piano(&self) -> Option<(mpsc::Sender<Msg>, Arc<Answers>)> {
+        Some((self.out.as_ref()?.tx.clone(), self.answers.clone()?))
+    }
 }
 
 #[tauri::command]

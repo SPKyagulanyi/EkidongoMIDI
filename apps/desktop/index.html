@@ -42,6 +42,27 @@
           </div>
           <p id="fixMsg" class="msg" role="status"></p>
         </section>
+        <section id="pianoPanel" class="panel" aria-labelledby="pianoTitle" hidden>
+          <h2 id="pianoTitle">Piano</h2>
+          <p class="muted small">Your piano's own settings. They change the piano itself, for its keys and for the band, and the piano keeps them until you change them again (here or on the piano).</p>
+          <label>Ambience: room sound, 0 is off <span id="pianoAmbienceValue" class="muted"></span>
+            <input id="pianoAmbience" type="range" min="0" max="10" step="1" />
+          </label>
+          <label>Brilliance: mellower or brighter tone <span id="pianoBrillianceValue" class="muted"></span>
+            <input id="pianoBrilliance" type="range" min="-10" max="10" step="1" />
+          </label>
+          <label>Key Touch: how hard you play for full loudness
+            <select id="pianoKeyTouch">
+              <option value="0">Fix: every key at one loudness</option>
+              <option value="1">Super Light</option>
+              <option value="2">Light</option>
+              <option value="3">Medium</option>
+              <option value="4">Heavy</option>
+              <option value="5">Super Heavy</option>
+            </select>
+          </label>
+          <p id="pianoMsg" class="msg" role="status"></p>
+        </section>
         <section class="panel">
           <h2>Built-in sound</h2>
           <p class="muted small">Play the band with the app's own sounds, through the speaker Windows uses: this computer, headphones, or your piano. Choose "Built-in sound" under Sound above.</p>

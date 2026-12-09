@@ -20,11 +20,13 @@ mod connection;
 mod controller;
 mod files;
 mod loops;
+mod piano;
 mod plugins;
 mod ports;
 mod recordings;
 mod recovery;
 mod remote;
+mod roland;
 mod scheduler;
 mod stage_window;
 mod thru;
@@ -105,6 +107,8 @@ pub fn run() {
             remote::start_remote,
             remote::stop_remote,
             remote::remote_state,
+            piano::piano_get,
+            piano::piano_set,
             connection::disconnect,
             connection::connected_output,
             connection::schedule,

@@ -32,6 +32,10 @@ export const startRemote = (pin: string) => invoke<{ url: string; qr: string }>(
 export const stopRemote = () => invoke<void>('stop_remote');
 export const remoteState = (json: string) => invoke<void>('remote_state', { json });
 export const controllerSend = (messages: number[][]) => invoke<void>('controller_send', { messages });
+/** The piano's own settings (Roland pianos only): null when the piano does not answer. */
+export type PianoSetting = 'ambience' | 'brilliance' | 'keyTouch';
+export const pianoGet = (setting: PianoSetting) => invoke<number | null>('piano_get', { setting });
+export const pianoSet = (setting: PianoSetting, value: number) => invoke<void>('piano_set', { setting, value });
 /** Everything that must go quiet on a panic besides the keyboard (the plugin host). */
 const panicTaps: (() => void)[] = [];
 export const onPanic = (f: () => void) => void panicTaps.push(f);
