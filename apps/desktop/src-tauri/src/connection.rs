@@ -2,7 +2,7 @@
 //! commands that schedule, pass through and silence.
 
 use crate::alive::Alive;
-use crate::piano::Answers;
+use crate::piano::{Answers, Setting};
 use crate::ports::find_input;
 use crate::scheduler::{self, Ev, Msg};
 use crate::thru::{on_input, Duplicates, Thru};
@@ -12,6 +12,13 @@ use serde::Serialize;
 use std::sync::{mpsc, Arc};
 use std::thread::JoinHandle;
 use tauri::{AppHandle, Emitter, State};
+
+/// A setting changed on the piano itself (or by Roland's app), for the window.
+#[derive(Serialize, Clone)]
+struct PianoReport {
+    setting: Setting,
+    value: u8,
+}
 
 /// A MIDI output and its scheduler thread.
 pub(crate) struct Worker {
@@ -187,7 +194,12 @@ fn open_connection(
         (Some(tx), Some(_), Some(name)) => Some(Arc::new(Alive::start(app.clone(), tx.clone(), name.clone(), state.answering.clone(), id))),
         _ => None,
     };
-    let answers = (tx.is_some() && input.is_some()).then(|| Arc::new(Answers::default()));
+    let answers = (tx.is_some() && input.is_some()).then(|| {
+        let app = app.clone();
+        Arc::new(Answers::new(move |setting, value| {
+            let _ = app.emit("piano-setting", PianoReport { setting, value });
+        }))
+    });
 
     let input_conn = match &input {
         Some(input) => {

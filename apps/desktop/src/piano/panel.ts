@@ -1,39 +1,31 @@
 /**
- * Settings › Piano: Ambience, Brilliance and Key Touch on the piano itself (Roland pianos; see the
- * backend's piano.rs). Hidden unless the connected piano answers a read of its settings.
+ * Settings › Piano: Ambience, Brilliance and Key Touch on the piano itself. Hidden unless the
+ * connected piano answers; follows changes made on the piano or from the phone.
  */
-import { pianoGet, pianoSet, type PianoSetting } from '../bridge.ts';
 import { $, say } from '../ui/dom.ts';
+import { BRILLIANCE_ZERO, signed, type PianoValues } from './model.ts';
+import { initPianoReports, onPianoChange, pianoValues, readPiano, setPiano } from './piano.ts';
+import type { PianoSetting } from '../bridge.ts';
 
-/** Brilliance is sent as 64 ± the shown value. */
-const BRILLIANCE_ZERO = 64;
-
-const signed = (n: number) => (n > 0 ? `+${n}` : String(n));
-
-function show(ambience: number, brilliance: number, keyTouch: number): void {
-  $<HTMLInputElement>('pianoAmbience').value = String(ambience);
-  $('pianoAmbienceValue').textContent = String(ambience);
-  const b = brilliance - BRILLIANCE_ZERO;
+function show(v: PianoValues | null): void {
+  $('pianoPanel').hidden = !v;
+  if (!v) return;
+  $<HTMLInputElement>('pianoAmbience').value = String(v.ambience);
+  $('pianoAmbienceValue').textContent = String(v.ambience);
+  const b = v.brilliance - BRILLIANCE_ZERO;
   $<HTMLInputElement>('pianoBrilliance').value = String(b);
   $('pianoBrillianceValue').textContent = signed(b);
-  $<HTMLSelectElement>('pianoKeyTouch').value = String(keyTouch);
+  $<HTMLSelectElement>('pianoKeyTouch').value = String(v.keyTouch);
 }
 
-/** Read the piano's settings; hide the panel when it does not answer (or nothing is connected). */
+/** Read the piano's settings again (opening Settings, connecting). */
 export async function refreshPianoPanel(): Promise<void> {
-  const panel = $('pianoPanel');
-  try {
-    const [a, b, k] = await Promise.all((['ambience', 'brilliance', 'keyTouch'] as const).map(pianoGet));
-    panel.hidden = a === null || b === null || k === null;
-    if (!panel.hidden) show(a!, b!, k!);
-  } catch {
-    panel.hidden = true; // not connected, or not in the app shell
-  }
+  await readPiano();
 }
 
 async function set(setting: PianoSetting, value: number): Promise<void> {
   try {
-    await pianoSet(setting, value);
+    await setPiano(setting, value);
     say($('pianoMsg'), '');
   } catch (e) {
     say($('pianoMsg'), `The piano didn't take it: ${String(e)}`);
@@ -41,6 +33,8 @@ async function set(setting: PianoSetting, value: number): Promise<void> {
 }
 
 export function initPianoPanel(): void {
+  initPianoReports();
+  onPianoChange(() => show(pianoValues()));
   const ambience = $<HTMLInputElement>('pianoAmbience');
   ambience.addEventListener('input', () => {
     $('pianoAmbienceValue').textContent = ambience.value;

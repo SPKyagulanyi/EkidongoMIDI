@@ -6,6 +6,8 @@ import type { EngineStatus } from '@ekidongo/engine';
 import { CONTROL_ACTIONS, type ControlAction } from '../controls.ts';
 import { lightsFor, type Light } from '../controls/lights-model.ts';
 import { sectionName } from '../perform/section-names.ts';
+import { inRange, pianoRows, PIANO_SETTINGS, type PianoRow, type PianoValues } from '../piano/model.ts';
+import type { PianoSetting } from '../bridge.ts';
 
 /** What the phone has buttons for (registrations come as "reg" with a number). */
 export const PHONE_ACTIONS: readonly ControlAction[] = [
@@ -29,11 +31,14 @@ export interface PhoneState {
   /** The 8 registration names (null: empty). */
   regs: (string | null)[];
   song: { title: string; pos: number; count: number } | null;
+  /** The piano's own settings as − / + rows; null when the piano doesn't answer. */
+  piano: PianoRow[] | null;
 }
 
 export interface PhoneContext {
   regs: readonly ({ name: string } | null)[];
   song: { title: string; pos: number; count: number } | null;
+  piano?: PianoValues | null;
   /** Record and stage view states (the phone shows none yet, but lights stay consistent). */
   extra?: Partial<Record<ControlAction, boolean>>;
 }
@@ -60,14 +65,20 @@ export function phoneState(s: EngineStatus, ctx: PhoneContext): PhoneState {
     },
     regs: Array.from({ length: 8 }, (_, i) => ctx.regs[i]?.name ?? null),
     song: ctx.song,
+    piano: pianoRows(ctx.piano ?? null),
   };
 }
 
-export type PhoneRequest = { kind: 'action'; action: ControlAction } | { kind: 'reg'; index: number };
+export type PhoneRequest =
+  | { kind: 'action'; action: ControlAction }
+  | { kind: 'reg'; index: number }
+  | { kind: 'piano'; setting: PianoSetting; value: number };
 
 /** What a phone's request means, or null for anything it may not do. */
 export function readPhoneRequest(r: { action: string; n?: number }): PhoneRequest | null {
   if (r.action === 'reg') return Number.isInteger(r.n) && r.n! >= 0 && r.n! < 8 ? { kind: 'reg', index: r.n! } : null;
+  const setting = PIANO_SETTINGS.find((s) => s === r.action);
+  if (setting) return r.n !== undefined && inRange(setting, r.n) ? { kind: 'piano', setting, value: r.n } : null;
   const a = r.action as ControlAction;
   return CONTROL_ACTIONS.includes(a) && PHONE_ACTIONS.includes(a) ? { kind: 'action', action: a } : null;
 }

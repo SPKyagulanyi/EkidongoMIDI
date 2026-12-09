@@ -25,6 +25,27 @@ describe('what the phone shows', () => {
   });
 });
 
+describe("the piano's settings on the phone", () => {
+  it('shows − / + rows only when the piano answers, stopping at the ends of each range', () => {
+    expect(phoneState(status(), { regs: [], song: null }).piano).toBeNull();
+    const rows = phoneState(status(), { regs: [], song: null, piano: { ambience: 10, brilliance: 61, keyTouch: 0 } }).piano!;
+    expect(rows).toEqual([
+      { setting: 'ambience', label: 'Ambience', shown: '10', down: 9, up: null },
+      { setting: 'brilliance', label: 'Brilliance', shown: '-3', down: 60, up: 62 },
+      { setting: 'keyTouch', label: 'Key Touch', shown: 'Fix', down: null, up: 1 },
+    ]);
+  });
+
+  it('takes a setting only with a value the piano accepts', () => {
+    expect(readPhoneRequest({ action: 'ambience', n: 4 })).toEqual({ kind: 'piano', setting: 'ambience', value: 4 });
+    expect(readPhoneRequest({ action: 'brilliance', n: 74 })).toEqual({ kind: 'piano', setting: 'brilliance', value: 74 });
+    expect(readPhoneRequest({ action: 'ambience', n: 11 })).toBeNull();
+    expect(readPhoneRequest({ action: 'brilliance', n: 53 })).toBeNull();
+    expect(readPhoneRequest({ action: 'keyTouch', n: 2.5 })).toBeNull();
+    expect(readPhoneRequest({ action: 'keyTouch' })).toBeNull();
+  });
+});
+
 describe('what the phone may ask for', () => {
   it('takes its buttons and registrations 1-8 only', () => {
     expect(readPhoneRequest({ action: 'mainB' })).toEqual({ kind: 'action', action: 'mainB' });

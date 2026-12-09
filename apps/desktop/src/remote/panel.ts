@@ -9,6 +9,7 @@ import { remoteState, startRemote, stopRemote } from '../bridge.ts';
 import { runAction } from '../controls/panel.ts';
 import { activeSetlist } from '../library.ts';
 import { recall } from '../registrations/panel.ts';
+import { pianoValues, setPiano } from '../piano/piano.ts';
 import { KEYS } from '../storage.ts';
 import { $, say } from '../ui/dom.ts';
 import { newPin, phoneState, readPhoneRequest } from './state.ts';
@@ -33,13 +34,14 @@ function push(): void {
   if (!running) return;
   const s = status();
   if (!s) return;
-  void remoteState(JSON.stringify(phoneState(s, { regs: app.lib.bank, song: songInfo() }))).catch(() => {});
+  void remoteState(JSON.stringify(phoneState(s, { regs: app.lib.bank, song: songInfo(), piano: pianoValues() }))).catch(() => {});
 }
 
 function onRequest(r: { action: string; n?: number }): void {
   const req = readPhoneRequest(r);
   if (!req || !app.engine) return;
   if (req.kind === 'action') return runAction(req.action);
+  if (req.kind === 'piano') return void setPiano(req.setting, req.value).catch(() => {});
   const reg = app.lib.bank[req.index];
   if (reg) recall(reg);
 }

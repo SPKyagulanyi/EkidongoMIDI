@@ -33,15 +33,16 @@ All of this round is committed and pushed (see `git log`; last: `5eb5fd0`, 9 Dec
 | Connection: a Roland keyboard is asked "are you still there?" every 2 s (Roland alive check); no answer for 8 s = lost, reconnect; keyboards that never answer are left alone | `src-tauri/src/alive.rs`, `connection.rs`, `desktop/src/connection/health.ts` |
 | C4 Roland: `.STL` styles import into "Roland (yours)" (details in the roadmap's Progress) | `engine/src/import/roland/`, `tools/try-roland-import.ts` |
 | Settings › Piano: Ambience, Brilliance, Key Touch on the piano itself, via Roland SysEx; shown only when the piano answers | `src-tauri/src/roland.rs`, `piano.rs`, `desktop/src/piano/panel.ts` |
+| Piano settings on the phone remote (− / + rows) and kept in step: the app greets the piano once per connection ("app connected" + application mode Top), after which the piano reports changes made on its buttons; Settings and the phone follow them | `piano.rs`, `desktop/src/piano/model.ts`, `piano.ts`, `remote/state.ts`, `remote/phone.html` |
 
 Checked on 9 Dec: the remote's lockout and host check from the user's Pixel 7 Pro over Wi-Fi (via adb);
 the alive check against the FP-30X (it answers); all 21 Roland styles import, Bossa Nova played on the
 FP-30X over C and A minor; each piano setting writes and reads back, and Ambience 10 audibly lengthens a
-note's tail. 364 TypeScript tests and 43 Rust tests pass; typecheck, lint, clippy clean; CI green on every push.
+note's tail. 366 TypeScript tests and 44 Rust tests pass; typecheck, lint, clippy clean; CI green on every push.
 
 Found on the user's phone: Roland's Piano App (`jp.co.roland.RolandPianoApp`) holds the FP-30X SysEx
 address map (`assets/html/js/common/services/midiConnector.js`) and the 21 STL styles. The FP-30X
-answers reads at once but ignores writes until it gets DT1 01 00 03 06 = 1 ("an app is connected").
+answers reads at once but ignores writes until it gets DT1 01 00 03 06 = 1 ("an app is connected"), and reports its own changes only after application mode DT1 01 00 03 00 = 00 01.
 Address map model 00 00 00 28; addresses worth trying later: keyboard mode 01 00 02 00 (leave alone:
 the user likes the layered sound), master volume 01 00 02 13, metronome 01 00 02 1F-23.
 

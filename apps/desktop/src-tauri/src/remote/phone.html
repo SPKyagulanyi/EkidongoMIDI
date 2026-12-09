@@ -35,6 +35,9 @@
   .reg.empty { opacity: 0.4; }
   h2 { font-size: 13px; text-transform: uppercase; letter-spacing: 0.06em; color: var(--muted); margin: 14px 0 6px; }
   #reset { color: var(--danger); }
+  .step { display: grid; grid-template-columns: 58px minmax(0, 1fr) 58px; gap: 8px; align-items: center; margin-bottom: 8px; }
+  .step div { text-align: center; } .step b { display: block; font-size: 20px; } .step span { color: var(--muted); font-size: 13px; }
+  .step button { font-size: 26px; }
   #status { position: fixed; left: 12px; right: 12px; bottom: max(12px, env(safe-area-inset-bottom)); padding: 10px 12px; border-radius: 10px; background: var(--danger); color: #fff; text-align: center; font-weight: 700; }
   #pinScreen { max-width: 360px; margin: 18vh auto 0; text-align: center; }
   #pinScreen input { font: inherit; font-size: 32px; letter-spacing: 0.4em; text-align: center; width: 100%; padding: 12px; border-radius: 12px; border: 1px solid var(--line); background: var(--surface); color: var(--text); }
@@ -77,6 +80,10 @@
   <div id="songs" hidden>
     <h2>Songs</h2>
     <div class="grid g2"><button data-a="prevSong">◀ Previous</button><button data-a="nextSong">Next ▶</button></div>
+  </div>
+  <div id="piano" hidden>
+    <h2>Piano</h2>
+    <div id="pianoRows"></div>
   </div>
 </main>
 <div id="status" role="status" hidden></div>
@@ -160,6 +167,37 @@
       b.disabled = !name;
       b.querySelector('span').textContent = name || 'empty';
     });
+    $('piano').hidden = !s.piano;
+    if (s.piano) {
+      const rows = $('pianoRows');
+      if (rows.childElementCount !== s.piano.length) {
+        rows.innerHTML = '';
+        for (const r of s.piano) {
+          const row = document.createElement('div');
+          row.className = 'step';
+          row.dataset.setting = r.setting;
+          const down = document.createElement('button');
+          const up = document.createElement('button');
+          down.dataset.a = up.dataset.a = r.setting;
+          down.textContent = '−'; up.textContent = '+';
+          down.setAttribute('aria-label', r.label + ' down'); up.setAttribute('aria-label', r.label + ' up');
+          const mid = document.createElement('div');
+          mid.innerHTML = '<span></span><b></b>';
+          row.append(down, mid, up);
+          rows.append(row);
+        }
+      }
+      s.piano.forEach((r, i) => {
+        const row = rows.children[i];
+        const [down, mid, up] = row.children;
+        down.dataset.a = up.dataset.a = r.setting;
+        mid.querySelector('span').textContent = r.label;
+        mid.querySelector('b').textContent = r.shown;
+        down.disabled = r.down === null; up.disabled = r.up === null;
+        if (r.down !== null) down.dataset.n = String(r.down);
+        if (r.up !== null) up.dataset.n = String(r.up);
+      });
+    }
     $('songs').hidden = !s.song;
     $('song').hidden = !s.song;
     if (s.song) {

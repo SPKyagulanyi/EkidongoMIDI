@@ -6,6 +6,7 @@ import { reportError } from '../observability.ts';
 import { computerKeys } from '../perform/keys.ts';
 import { startSound, stopSound } from '../sound/builtin.ts';
 import { refreshSoundPanel } from '../sound/panel.ts';
+import { refreshPianoPanel } from '../piano/panel.ts';
 import { KEYS, writeJson } from '../storage.ts';
 import { $, say } from '../ui/dom.ts';
 import { showPage } from '../ui/pages.ts';
@@ -62,6 +63,7 @@ async function connectNow(input: string, output: string, opts: { auto?: boolean 
     computerKeys.setOn(app.noKeyboard); // with no keyboard, the computer keys are the keyboard
     if (!hasUpdate()) $('portName').textContent = app.connectedPort;
     void refreshSoundPanel();
+    void refreshPianoPanel(); // the phone remote shows the piano's settings too
     if (!opts.auto) showPage('perform');
     setHealth('ok');
     lastConnect = { input, output, at: performance.now() };
