@@ -33,6 +33,8 @@ export interface PhoneState {
   song: { title: string; pos: number; count: number } | null;
   /** The piano's own settings as − / + rows; null when the piano doesn't answer. */
   piano: PianoRow[] | null;
+  /** The piano's metronome, on or off; null when the piano doesn't answer. */
+  metronome: boolean | null;
 }
 
 export interface PhoneContext {
@@ -66,6 +68,7 @@ export function phoneState(s: EngineStatus, ctx: PhoneContext): PhoneState {
     regs: Array.from({ length: 8 }, (_, i) => ctx.regs[i]?.name ?? null),
     song: ctx.song,
     piano: pianoRows(ctx.piano ?? null),
+    metronome: ctx.piano?.metronome == null ? null : ctx.piano.metronome === 1,
   };
 }
 

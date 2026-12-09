@@ -19,8 +19,8 @@ export function onPianoChange(f: () => void): void {
 /** Ask the piano for all its settings (after connecting, or opening Settings). */
 export async function readPiano(): Promise<PianoValues | null> {
   try {
-    const [ambience, brilliance, keyTouch] = await Promise.all([pianoGet('ambience'), pianoGet('brilliance'), pianoGet('keyTouch')]);
-    values = ambience === null || brilliance === null || keyTouch === null ? null : { ambience, brilliance, keyTouch };
+    const read = await Promise.all(PIANO_SETTINGS.map(async (s) => [s, await pianoGet(s)] as const));
+    values = read.some(([, v]) => v !== null) ? (Object.fromEntries(read) as PianoValues) : null;
   } catch {
     values = null; // not connected, or not in the app shell
   }

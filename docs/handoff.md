@@ -34,15 +34,16 @@ All of this round is committed and pushed (see `git log`; last: `5eb5fd0`, 9 Dec
 | C4 Roland: `.STL` styles import into "Roland (yours)" (details in the roadmap's Progress) | `engine/src/import/roland/`, `tools/try-roland-import.ts` |
 | Settings › Piano: Ambience, Brilliance, Key Touch on the piano itself, via Roland SysEx; shown only when the piano answers | `src-tauri/src/roland.rs`, `piano.rs`, `desktop/src/piano/panel.ts` |
 | Piano settings on the phone remote (− / + rows) and kept in step: the app greets the piano once per connection ("app connected" + application mode Top), after which the piano reports changes made on its buttons; Settings and the phone follow them | `piano.rs`, `desktop/src/piano/model.ts`, `piano.ts`, `remote/state.ts`, `remote/phone.html` |
+| Piano volume (same as its volume buttons) and its metronome (on/off, tempo with "Band's tempo", beat, volume) in Settings › Piano; volume and metronome on/off on the phone. Settings live in one table with read/write addresses and sizes (tempo is 2 bytes) | `src-tauri/src/piano_setting.rs`, `desktop/src/piano/` |
 
 Checked on 9 Dec: the remote's lockout and host check from the user's Pixel 7 Pro over Wi-Fi (via adb);
 the alive check against the FP-30X (it answers); all 21 Roland styles import, Bossa Nova played on the
 FP-30X over C and A minor; each piano setting writes and reads back, and Ambience 10 audibly lengthens a
-note's tail. 366 TypeScript tests and 44 Rust tests pass; typecheck, lint, clippy clean; CI green on every push.
+note's tail. 367 TypeScript tests and 46 Rust tests pass; typecheck, lint, clippy clean; CI green on every push.
 
 Found on the user's phone: Roland's Piano App (`jp.co.roland.RolandPianoApp`) holds the FP-30X SysEx
 address map (`assets/html/js/common/services/midiConnector.js`) and the 21 STL styles. The FP-30X
-answers reads at once but ignores writes until it gets DT1 01 00 03 06 = 1 ("an app is connected"), and reports its own changes only after application mode DT1 01 00 03 00 = 00 01.
+answers reads at once but ignores writes until it gets DT1 01 00 03 06 = 1 ("an app is connected"), and reports its own changes only after application mode DT1 01 00 03 00 = 00 01. Volume 01 00 02 13 (0-100) is the piano's own volume, separate from the GM master volume the mixer sends. Metronome: read 01 00 01 0F, switched at 01 00 03 1A; tempo read 01 00 01 08, written 01 00 03 09 (2 bytes). The metronome is not in the piano's USB audio, so it can't be recorded; the user confirmed by ear (9 Dec) that it sounds and that the beat list (0/4-6/4) is right.
 Address map model 00 00 00 28; addresses worth trying later: keyboard mode 01 00 02 00 (leave alone:
 the user likes the layered sound), master volume 01 00 02 13, metronome 01 00 02 1F-23.
 

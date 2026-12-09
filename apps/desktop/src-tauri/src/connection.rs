@@ -17,7 +17,7 @@ use tauri::{AppHandle, Emitter, State};
 #[derive(Serialize, Clone)]
 struct PianoReport {
     setting: Setting,
-    value: u8,
+    value: u16,
 }
 
 /// A MIDI output and its scheduler thread.

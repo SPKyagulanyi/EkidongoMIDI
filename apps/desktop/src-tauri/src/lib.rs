@@ -21,6 +21,7 @@ mod controller;
 mod files;
 mod loops;
 mod piano;
+mod piano_setting;
 mod plugins;
 mod ports;
 mod recordings;

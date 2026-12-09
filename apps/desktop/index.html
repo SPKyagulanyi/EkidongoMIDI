@@ -45,6 +45,9 @@
         <section id="pianoPanel" class="panel" aria-labelledby="pianoTitle" hidden>
           <h2 id="pianoTitle">Piano</h2>
           <p class="muted small">Your piano's own settings. They change the piano itself, for its keys and for the band, and the piano keeps them until you change them again (here or on the piano).</p>
+          <label id="pianoVolumeRow">Volume: the same as the piano's volume buttons <span id="pianoVolumeValue" class="muted"></span>
+            <input id="pianoVolume" type="range" min="0" max="100" step="1" />
+          </label>
           <label>Ambience: room sound, 0 is off <span id="pianoAmbienceValue" class="muted"></span>
             <input id="pianoAmbience" type="range" min="0" max="10" step="1" />
           </label>
@@ -61,6 +64,19 @@
               <option value="5">Super Heavy</option>
             </select>
           </label>
+          <div id="pianoMetronome">
+            <h3>Metronome</h3>
+            <p class="muted small">The piano's own metronome, for practice without the band.</p>
+            <div class="row wrap">
+              <button id="pianoMetronomeOn" class="secondary" aria-pressed="false">Start metronome</button>
+              <label>Tempo <input id="pianoTempo" type="number" min="10" max="500" step="1" style="width: 80px" /></label>
+              <button id="pianoTempoBand" class="secondary" title="Set the metronome to the band's tempo">Band's tempo</button>
+            </div>
+            <label>Beat <select id="pianoBeat"></select></label>
+            <label>Metronome volume <span id="pianoMetVolumeValue" class="muted"></span>
+              <input id="pianoMetVolume" type="range" min="0" max="10" step="1" />
+            </label>
+          </div>
           <p id="pianoMsg" class="msg" role="status"></p>
         </section>
         <section class="panel">

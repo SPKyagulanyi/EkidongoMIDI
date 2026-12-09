@@ -26,14 +26,25 @@ describe('what the phone shows', () => {
 });
 
 describe("the piano's settings on the phone", () => {
+  const piano = { ambience: 10, brilliance: 61, keyTouch: 0, masterVolume: 98, metronome: 1, metronomeBeat: 3, metronomeVolume: 5, tempo: 108 };
+
   it('shows − / + rows only when the piano answers, stopping at the ends of each range', () => {
-    expect(phoneState(status(), { regs: [], song: null }).piano).toBeNull();
-    const rows = phoneState(status(), { regs: [], song: null, piano: { ambience: 10, brilliance: 61, keyTouch: 0 } }).piano!;
-    expect(rows).toEqual([
+    const none = phoneState(status(), { regs: [], song: null });
+    expect([none.piano, none.metronome]).toEqual([null, null]);
+    const p = phoneState(status(), { regs: [], song: null, piano });
+    expect(p.metronome).toBe(true);
+    expect(p.piano).toEqual([
+      { setting: 'masterVolume', label: 'Volume', shown: '98', down: 93, up: 100 },
       { setting: 'ambience', label: 'Ambience', shown: '10', down: 9, up: null },
       { setting: 'brilliance', label: 'Brilliance', shown: '-3', down: 60, up: 62 },
       { setting: 'keyTouch', label: 'Key Touch', shown: 'Fix', down: null, up: 1 },
     ]);
+  });
+
+  it('leaves out what the piano does not answer', () => {
+    const p = phoneState(status(), { regs: [], song: null, piano: { ...piano, masterVolume: null, metronome: null } });
+    expect(p.piano!.map((r) => r.setting)).toEqual(['ambience', 'brilliance', 'keyTouch']);
+    expect(p.metronome).toBeNull();
   });
 
   it('takes a setting only with a value the piano accepts', () => {
@@ -43,6 +54,8 @@ describe("the piano's settings on the phone", () => {
     expect(readPhoneRequest({ action: 'brilliance', n: 53 })).toBeNull();
     expect(readPhoneRequest({ action: 'keyTouch', n: 2.5 })).toBeNull();
     expect(readPhoneRequest({ action: 'keyTouch' })).toBeNull();
+    expect(readPhoneRequest({ action: 'metronome', n: 1 })).toEqual({ kind: 'piano', setting: 'metronome', value: 1 });
+    expect(readPhoneRequest({ action: 'masterVolume', n: 101 })).toBeNull();
   });
 });
 

@@ -84,6 +84,7 @@
   <div id="piano" hidden>
     <h2>Piano</h2>
     <div id="pianoRows"></div>
+    <div class="grid" id="metronomeRow" hidden><button id="metronome" data-a="metronome">Metronome</button></div>
   </div>
 </main>
 <div id="status" role="status" hidden></div>
@@ -167,7 +168,13 @@
       b.disabled = !name;
       b.querySelector('span').textContent = name || 'empty';
     });
-    $('piano').hidden = !s.piano;
+    $('piano').hidden = !s.piano && s.metronome === null;
+    $('metronomeRow').hidden = s.metronome === null;
+    if (s.metronome !== null) {
+      $('metronome').classList.toggle('on', s.metronome);
+      $('metronome').textContent = s.metronome ? 'Metronome: on' : 'Metronome: off';
+      $('metronome').dataset.n = s.metronome ? '0' : '1';
+    }
     if (s.piano) {
       const rows = $('pianoRows');
       if (rows.childElementCount !== s.piano.length) {
